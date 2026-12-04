@@ -1,0 +1,853 @@
+import { compute, CRICKET_ROWS } from './logic.js';
+import { checkoutFor, isPossibleVisit } from './checkout.js';
+
+/* =================================================================== Basis */
+
+const app = document.getElementById('app');
+const LS = { names: 'dartboard.names', game: 'dartboard.game', setup: 'dartboard.setup' };
+
+const store = {
+  get(k, def) {
+    try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : def; } catch { return def; }
+  },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* privat / voll */ } },
+  del(k) { try { localStorage.removeItem(k); } catch { /* egal */ } },
+};
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const ICON = {
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
+  menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+  del: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-6-7z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/></svg>',
+  undo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>',
+  x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  grip: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>',
+  shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h4v4M4 20L20 4M20 16v4h-4M15 15l5 5M4 4l5 5"/></svg>',
+  heart: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.5-9.2C1 8.2 3.3 4.5 7 4.5c2 0 3.6 1.1 5 3 1.4-1.9 3-3 5-3 3.7 0 6 3.7 4.5 7.3C19.5 16.4 12 21 12 21z"/></svg>',
+  trophy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v4M8 21h8M9 18h6"/></svg>',
+  board: '<svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="21" stroke="currentColor" stroke-width="3"/><circle cx="24" cy="24" r="13" stroke="currentColor" stroke-width="3" opacity=".55"/><circle cx="24" cy="24" r="5" fill="currentColor"/></svg>',
+};
+
+// Cricket-Markierungen: 1 = /, 2 = X, 3 = ⊗
+const MARK = [
+  '<svg viewBox="0 0 40 40"><path d="M10 30L30 10" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/></svg>',
+  '<svg viewBox="0 0 40 40"><path d="M10 30L30 10" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/></svg>',
+  '<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"><path d="M10 30L30 10M10 10l20 20"/></svg>',
+  '<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"><circle cx="20" cy="20" r="16"/><path d="M11 29L29 11M11 11l18 18"/></svg>',
+];
+
+const GAMES = {
+  301: { title: '301', sub: 'Double Out · 1–6 Spieler', min: 1, max: 6 },
+  501: { title: '501', sub: 'Double Out · 1–6 Spieler', min: 1, max: 6 },
+  cricket: { title: 'Cricket', sub: '20 bis Bull · 2 Spieler', min: 2, max: 2 },
+  hunter: { title: 'Hunter', sub: 'Jagd mit Leben · 2–6 Spieler', min: 2, max: 6 },
+};
+const TILE_ICON = {
+  301: ICON.board,
+  501: ICON.board,
+  cricket: MARK[3],
+  hunter: ICON.heart,
+};
+const kindOf = (cfg) => (cfg.type === 'x01' ? String(cfg.start) : cfg.type);
+
+// iOS braucht einen Touch-Listener, damit :active sofort greift
+document.addEventListener('touchstart', () => {}, { passive: true });
+
+/* ---------------------------------------------------------- Toast, Dialog */
+
+let toastTimer;
+function toast(text, kind = '') {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.className = `toast show ${kind}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = `toast ${kind}`; }, 1600);
+}
+
+function dialog({ title, text = '', actions }) {
+  const bd = document.getElementById('dialog');
+  bd.innerHTML = `<div class="dialog" role="dialog" aria-modal="true">
+    <h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}
+    <div class="actions">${actions.map((a, i) => `<button class="btn ${a.cls || ''}" data-i="${i}">${esc(a.label)}</button>`).join('')}</div>
+  </div>`;
+  bd.hidden = false;
+  const close = () => { bd.hidden = true; bd.innerHTML = ''; bd.onclick = null; };
+  bd.onclick = (e) => {
+    if (e.target === bd) { close(); return; }
+    const b = e.target.closest('button[data-i]');
+    if (!b) return;
+    const a = actions[+b.dataset.i];
+    close();
+    a.run?.();
+  };
+}
+
+function flash(el, kind) {
+  if (!el) return;
+  const cls = kind === 'bad' ? 'flash-bad' : 'flash-good';
+  el.classList.remove('flash-bad', 'flash-good');
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+
+/* -------------------------------------------------------- Bildschirm an */
+
+let wakeLock = null, wantWake = false;
+async function keepAwake(on) {
+  wantWake = on;
+  try {
+    if (on && !wakeLock && 'wakeLock' in navigator) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch { wakeLock = null; }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && wantWake) keepAwake(true);
+});
+
+/* ==================================================================== Spiel */
+
+let game = null; // { cfg, events }
+
+function saveGame() { if (game) store.set(LS.game, game); }
+function clearGame() { game = null; store.del(LS.game); }
+
+function startGame(cfg) {
+  game = { cfg, events: [] };
+  saveGame();
+  showGame();
+}
+
+// Liefert false, wenn das Spiel schon vorbei ist (z. B. Tipp während der Sieger-Anzeige)
+function pushEvent(ev) {
+  if (compute(game).done) return false;
+  game.events.push(ev);
+  saveGame();
+  return true;
+}
+
+function popEvent() {
+  const ev = game.events.pop();
+  saveGame();
+  return ev;
+}
+
+function showGame() {
+  keepAwake(true);
+  const st = compute(game);
+  if (st.done) { showResult(); return; }
+  if (game.cfg.type === 'x01') renderX01();
+  else if (game.cfg.type === 'hunter') renderHunter();
+  else renderCricket();
+}
+
+function openMenu() {
+  dialog({
+    title: 'Menü',
+    actions: [
+      { label: 'Weiterspielen', cls: 'primary' },
+      {
+        label: 'Spiel beenden', cls: 'danger', run: () => dialog({
+          title: 'Spiel wirklich beenden?',
+          text: 'Der Spielstand geht verloren.',
+          actions: [
+            { label: 'Beenden', cls: 'danger', run: () => { clearGame(); keepAwake(false); showHome(); } },
+            { label: 'Abbrechen' },
+          ],
+        }),
+      },
+    ],
+  });
+}
+
+/* --------------------------------------------------------------- Startseite */
+
+function showHome() {
+  keepAwake(false);
+  app.innerHTML = `<div class="screen home">
+    <header class="brand">${ICON.board.replace('<svg', '<svg style="color:var(--accent)"')}
+      <div><h1>Dartboard</h1><p>Spiel auswählen</p></div>
+    </header>
+    <div class="tiles">
+      ${Object.entries(GAMES).map(([k, g]) => `
+        <button class="tile" data-kind="${k}">
+          <span class="tile-mark">${TILE_ICON[k]}</span>
+          <span class="tile-big">${g.title}</span>
+          <span class="tile-sub">${g.sub}</span>
+        </button>`).join('')}
+    </div>
+    <div class="home-foot">Daten bleiben nur auf diesem Handy</div>
+  </div>`;
+  app.querySelectorAll('.tile').forEach((t) => t.addEventListener('click', () => showSetup(t.dataset.kind)));
+}
+
+/* ----------------------------------------------------------- Spielerauswahl */
+
+let setup = null;
+
+function savedNames() { return store.get(LS.names, []); }
+
+function showSetup(kind, players) {
+  const last = store.get(LS.setup, {});
+  const prev = last[kind] || {};
+  const known = new Set(savedNames());
+  setup = {
+    kind,
+    players: players
+      ? players.map((name) => ({ name, guest: !known.has(name) }))
+      : (prev.players || []).map((p) => ({ ...p })),
+    legs: prev.legs || 1,
+    lives: prev.lives || 3,
+    editSaved: false,
+  };
+  const g = GAMES[kind];
+  if (setup.players.length > g.max) setup.players.length = g.max;
+  renderSetup();
+}
+
+function nextGuestName() {
+  for (let i = 1; ; i++) {
+    const n = `Spieler ${i}`;
+    if (!setup.players.some((p) => p.name === n)) return n;
+  }
+}
+
+function renderSetup() {
+  const g = GAMES[setup.kind];
+  const sel = setup.players;
+  const selNames = new Set(sel.map((p) => p.name.toLowerCase()));
+  const saved = savedNames().filter((n) => !selNames.has(n.toLowerCase()));
+  const full = sel.length >= g.max;
+
+  let hint = '';
+  if (sel.length < g.min) hint = g.min === g.max ? `${g.title} braucht genau ${g.min} Spieler` : `Mindestens ${g.min} Spieler`;
+
+  const settings = [];
+  if (setup.kind === '301' || setup.kind === '501') {
+    settings.push(`<div class="setting">
+      <div class="setting-label">Legs<small>First to ${setup.legs} ${setup.legs === 1 ? '· ein Spiel' : ''}</small></div>
+      <div class="stepper" data-key="legs" data-min="1" data-max="9">
+        <button data-d="-1" ${setup.legs <= 1 ? 'disabled' : ''} aria-label="weniger">−</button>
+        <output class="num">${setup.legs}</output>
+        <button data-d="1" ${setup.legs >= 9 ? 'disabled' : ''} aria-label="mehr">+</button>
+      </div></div>`);
+  }
+  if (setup.kind === 'hunter') {
+    settings.push(`<div class="setting">
+      <div class="setting-label">Leben</div>
+      <div class="stepper" data-key="lives" data-min="1" data-max="5">
+        <button data-d="-1" ${setup.lives <= 1 ? 'disabled' : ''} aria-label="weniger">−</button>
+        <output class="num">${setup.lives}</output>
+        <button data-d="1" ${setup.lives >= 5 ? 'disabled' : ''} aria-label="mehr">+</button>
+      </div></div>`);
+  }
+
+  const focused = document.activeElement?.id === 'newName';
+
+  app.innerHTML = `<div class="screen setup">
+    <div class="topbar">
+      <button class="icon-btn" data-act="home" aria-label="Zurück">${ICON.back}</button>
+      <h2>${g.title}</h2>
+    </div>
+    <div class="setup-body">
+      <div class="section-label"><span>Spieler · ${sel.length}/${g.max}</span>
+        ${sel.length > 1 ? `<button data-act="shuffle">Mischen</button>` : ''}</div>
+      ${sel.length ? `<ul class="plist" id="plist">
+        ${sel.map((p, i) => `<li data-i="${i}">
+          <span class="grip" aria-label="Verschieben">${ICON.grip}</span>
+          <span class="pos num">${i + 1}.</span>
+          <span class="pname ${p.guest ? 'guest' : ''}">${esc(p.name)}</span>
+          <button class="remove" data-rm="${i}" aria-label="Entfernen">${ICON.x}</button>
+        </li>`).join('')}
+      </ul>` : `<div class="empty-hint">Noch keine Spieler. Namen unten antippen oder neu eingeben.</div>`}
+      ${full ? '' : `<form class="add-row" id="addForm" autocomplete="off">
+        <input id="newName" maxlength="14" placeholder="Name (leer = ${esc(nextGuestName())})" enterkeyhint="done" autocapitalize="words" autocorrect="off" spellcheck="false">
+        <button class="btn primary" type="submit" aria-label="Hinzufügen">${ICON.plus}</button>
+      </form>`}
+      ${saved.length ? `<div class="section-label"><span>Gespeichert</span>
+          <button data-act="editSaved">${setup.editSaved ? 'Fertig' : 'Bearbeiten'}</button></div>
+        <div class="chips">${saved.map((n) => `<button class="chip ${setup.editSaved ? 'del' : ''}" data-name="${esc(n)}" ${!setup.editSaved && full ? 'disabled style="opacity:.4"' : ''}>
+          ${setup.editSaved ? ICON.x : ICON.plus}${esc(n)}</button>`).join('')}</div>` : ''}
+      ${settings.length ? `<div class="section-label"><span>Einstellungen</span></div>${settings.join('')}` : ''}
+    </div>
+    <div class="setup-foot">
+      <div class="hint">${esc(hint)}</div>
+      <button class="btn primary" data-act="start" ${hint ? 'disabled' : ''}>${setup.kind === 'hunter' ? 'Weiter zum Auswerfen' : 'Spiel starten'}</button>
+    </div>
+  </div>`;
+
+  if (focused) document.getElementById('newName')?.focus();
+
+  app.querySelector('[data-act="home"]').onclick = showHome;
+  app.querySelector('[data-act="shuffle"]')?.addEventListener('click', () => {
+    const a = setup.players;
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    renderSetup();
+  });
+  app.querySelector('[data-act="editSaved"]')?.addEventListener('click', () => {
+    setup.editSaved = !setup.editSaved;
+    renderSetup();
+  });
+  app.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => {
+    setup.players.splice(+b.dataset.rm, 1);
+    renderSetup();
+  }));
+  app.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => {
+    const name = c.dataset.name;
+    if (setup.editSaved) {
+      store.set(LS.names, savedNames().filter((n) => n !== name));
+    } else if (setup.players.length < g.max) {
+      setup.players.push({ name, guest: false });
+    }
+    renderSetup();
+  }));
+  app.querySelector('#addForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = document.getElementById('newName');
+    const name = input.value.trim().replace(/\s+/g, ' ');
+    if (!name) {
+      setup.players.push({ name: nextGuestName(), guest: true });
+    } else if (setup.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+      toast('Name ist schon dabei', 'bad');
+      return;
+    } else {
+      setup.players.push({ name, guest: false });
+    }
+    renderSetup();
+    // Tastatur offen lassen, damit man direkt den nächsten Namen tippen kann
+    if (name && setup.players.length < g.max) document.getElementById('newName')?.focus();
+  });
+  app.querySelectorAll('.stepper').forEach((s) => s.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const key = s.dataset.key;
+    setup[key] = Math.min(+s.dataset.max, Math.max(+s.dataset.min, setup[key] + +b.dataset.d));
+    renderSetup();
+  }));
+  app.querySelector('[data-act="start"]').onclick = startFromSetup;
+
+  const list = document.getElementById('plist');
+  if (list) enableDrag(list, (from, to) => {
+    const [p] = setup.players.splice(from, 1);
+    setup.players.splice(to, 0, p);
+    renderSetup();
+  });
+}
+
+function enableDrag(list, onDrop) {
+  list.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('.grip');
+    if (!grip) return;
+    e.preventDefault();
+    const item = grip.closest('li');
+    const items = [...list.children];
+    const from = items.indexOf(item);
+    const step = item.getBoundingClientRect().height + 6;
+    const startY = e.clientY;
+    let to = from;
+    item.classList.add('dragging');
+    grip.setPointerCapture(e.pointerId);
+
+    const move = (ev) => {
+      const dy = ev.clientY - startY;
+      item.style.transform = `translateY(${dy}px)`;
+      to = Math.max(0, Math.min(items.length - 1, from + Math.round(dy / step)));
+      items.forEach((it, i) => {
+        if (it === item) return;
+        let shift = 0;
+        if (from < to && i > from && i <= to) shift = -step;
+        if (from > to && i < from && i >= to) shift = step;
+        it.style.transform = shift ? `translateY(${shift}px)` : '';
+      });
+    };
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      grip.removeEventListener('pointercancel', up);
+      if (to !== from) onDrop(from, to);
+      else { item.classList.remove('dragging'); item.style.transform = ''; }
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+    grip.addEventListener('pointercancel', up);
+  });
+}
+
+function startFromSetup() {
+  const names = setup.players.map((p) => p.name);
+  // Namen für die Vorauswahl merken
+  const keep = setup.players.filter((p) => !p.guest).map((p) => p.name);
+  const saved = savedNames().filter((n) => !keep.some((k) => k.toLowerCase() === n.toLowerCase()));
+  store.set(LS.names, [...keep, ...saved].slice(0, 40));
+  const last = store.get(LS.setup, {});
+  last[setup.kind] = { players: setup.players, legs: setup.legs, lives: setup.lives };
+  store.set(LS.setup, last);
+
+  if (setup.kind === 'cricket') startGame({ type: 'cricket', players: names });
+  else if (setup.kind === 'hunter') showAssign(names, setup.lives);
+  else startGame({ type: 'x01', start: +setup.kind, players: names, legsToWin: setup.legs });
+}
+
+/* -------------------------------------------------- Hunter: Zahlen auswerfen */
+
+function showAssign(players, lives) {
+  const nums = [];
+  const render = () => {
+    const cur = nums.length;
+    const doneAll = cur >= players.length;
+    const owner = (n) => players[nums.indexOf(n)];
+    app.innerHTML = `<div class="screen assign">
+      <div class="topbar">
+        <button class="icon-btn" data-act="back" aria-label="Zurück">${ICON.back}</button>
+        <h2>Zahlen auswerfen</h2>
+      </div>
+      <div class="assign-body">
+        ${doneAll
+          ? `<div class="assign-who">Alle Zahlen sind verteilt</div><div class="assign-sub">Viel Glück beim Jagen!</div>`
+          : `<div class="assign-who"><span>${esc(players[cur])}</span> wirft</div>
+             <div class="assign-sub">mit der schwachen Hand · Bull, daneben oder vergeben = nochmal</div>`}
+        <div class="assign-list">${players.map((p, i) => `<div class="assign-pill ${i === cur ? 'current' : ''} ${i < cur ? 'set' : ''}">
+          ${esc(p)}<b class="num">${i < cur ? nums[i] : '–'}</b></div>`).join('')}</div>
+        <div class="numgrid">${Array.from({ length: 20 }, (_, i) => i + 1).map((n) => {
+          const taken = nums.includes(n);
+          return `<button data-n="${n}" ${taken || doneAll ? 'disabled' : ''} class="num">${n}${taken ? `<span>${esc(owner(n))}</span>` : ''}</button>`;
+        }).join('')}</div>
+      </div>
+      <div class="assign-foot">
+        <button class="btn" data-act="undo" ${cur ? '' : 'disabled'}>${ICON.undo} Zurück</button>
+        ${doneAll ? `<button class="btn primary" data-act="go">Los geht's</button>` : ''}
+      </div>
+    </div>`;
+    app.querySelector('[data-act="back"]').onclick = () => showSetup('hunter', players);
+    app.querySelector('[data-act="undo"]').onclick = () => { nums.pop(); render(); };
+    app.querySelector('[data-act="go"]')?.addEventListener('click', () => startGame({ type: 'hunter', players, numbers: [...nums], lives }));
+    app.querySelectorAll('.numgrid button').forEach((b) => b.addEventListener('click', () => {
+      nums.push(+b.dataset.n);
+      render();
+    }));
+  };
+  render();
+}
+
+/* ===================================================================== X01 */
+
+let x01 = null; // UI-Zustand: { input, page }
+
+function renderX01() {
+  const { cfg } = game;
+  const n = cfg.players.length;
+  const pages = Math.ceil(n / 2);
+  x01 = { input: '' };
+
+  app.innerHTML = `<div class="screen x01">
+    <div class="pages" id="pages">
+      ${Array.from({ length: pages }, (_, pg) => `<section class="page">
+        ${cfg.players.slice(pg * 2, pg * 2 + 2).map((name, k) => {
+          const i = pg * 2 + k;
+          return `<div class="card" data-p="${i}">
+            <div class="card-top">
+              <span class="legs">${cfg.legsToWin > 1 ? `Legs <b class="num" data-f="legs">0</b>` : ''}</span>
+              <span class="name">${esc(name)}</span>
+              <span class="avg num" data-f="avg">Ø 0.0</span>
+            </div>
+            <div class="card-mid">
+              <div class="rest num" data-f="rest">${cfg.start}</div>
+              <div class="finish" data-f="finish"></div>
+            </div>
+            <div class="bar"><i data-f="bar" style="width:100%"></i></div>
+          </div>`;
+        }).join('')}
+      </section>`).join('')}
+    </div>
+    <div class="dots" id="dots">${pages > 1 ? Array.from({ length: pages }, () => '<i></i>').join('') : ''}</div>
+    <div class="pad">
+      <div class="entry">
+        <span class="entry-who" id="who"></span>
+        <span class="entry-val num placeholder" id="val">0</span>
+        <span class="entry-info" id="info"></span>
+      </div>
+      <div class="keys">
+        ${[1, 2, 3].map((d) => `<button class="key num" data-k="${d}">${d}</button>`).join('')}
+        <button class="key back" data-k="del" aria-label="Löschen / Rückgängig">${ICON.del}</button>
+        ${[4, 5, 6, 7, 8, 9].map((d) => `<button class="key num" data-k="${d}">${d}</button>`).join('')}
+        <button class="key ok" data-k="ok" id="ok">FERTIG</button>
+        <button class="key fn bust" data-k="bust">BUST</button>
+        <button class="key num" data-k="0">0</button>
+        <button class="key fn" data-k="menu">MENÜ</button>
+      </div>
+    </div>
+  </div>`;
+
+  const pagesEl = document.getElementById('pages');
+  pagesEl.addEventListener('scroll', () => updateDots(), { passive: true });
+  app.querySelector('.keys').addEventListener('click', (e) => {
+    const b = e.target.closest('.key');
+    if (b && !b.disabled) x01Key(b.dataset.k);
+  });
+
+  updateX01(false);
+  scrollToActive(false);
+}
+
+function activePage(st) { return Math.floor(st.active / 2); }
+
+function currentPage() {
+  const el = document.getElementById('pages');
+  return el ? Math.round(el.scrollLeft / Math.max(1, el.clientWidth)) : 0;
+}
+
+function scrollToActive(smooth = true) {
+  const el = document.getElementById('pages');
+  if (!el) return;
+  const pg = activePage(compute(game));
+  el.scrollTo({ left: pg * el.clientWidth, behavior: smooth ? 'smooth' : 'auto' });
+  updateDots(pg);
+}
+
+function updateDots(force) {
+  const dots = document.querySelectorAll('#dots i');
+  if (!dots.length) return;
+  const cur = force ?? currentPage();
+  const act = activePage(compute(game));
+  dots.forEach((d, i) => {
+    d.classList.toggle('on', i === cur);
+    d.classList.toggle('turn', i === act);
+  });
+}
+
+function updateX01() {
+  const { cfg } = game;
+  const st = compute(game);
+  cfg.players.forEach((_, i) => {
+    const card = app.querySelector(`.card[data-p="${i}"]`);
+    const f = (k) => card.querySelector(`[data-f="${k}"]`);
+    const finishedPlace = st.finished.indexOf(i);
+    const isDone = finishedPlace >= 0;
+    card.classList.toggle('active', i === st.active && !st.done);
+    card.classList.toggle('done', isDone);
+    const restEl = f('rest');
+    restEl.textContent = isDone ? `${finishedPlace + 1}. Platz` : st.rests[i];
+    restEl.classList.toggle('small', isDone);
+    f('avg').textContent = `Ø ${st.avg(i).toFixed(1)}`;
+    if (cfg.legsToWin > 1) f('legs').textContent = st.stats[i].legs;
+    f('bar').style.width = `${(st.rests[i] / cfg.start) * 100}%`;
+    const co = isDone ? null : checkoutFor(st.rests[i]);
+    f('finish').innerHTML = co ? co.map((d) => `<span>${d}</span>`).join('') : '';
+  });
+  updateEntry(st);
+  updateDots();
+}
+
+function updateEntry(st = compute(game)) {
+  const { cfg } = game;
+  const who = document.getElementById('who');
+  const val = document.getElementById('val');
+  const info = document.getElementById('info');
+  const ok = document.getElementById('ok');
+  who.innerHTML = `<b>${esc(cfg.players[st.active])}</b>`;
+  const raw = x01.input;
+  const v = raw === '' ? 0 : +raw;
+  val.textContent = raw === '' ? '0' : raw;
+  val.classList.toggle('placeholder', raw === '');
+  const possible = isPossibleVisit(v);
+  val.classList.toggle('invalid', !possible);
+  ok.disabled = !possible;
+  const rest = st.rests[st.active];
+  info.className = 'entry-info';
+  if (!possible) info.textContent = 'unmöglich';
+  else if (raw === '') info.textContent = `Rest ${rest}`;
+  else if (v > rest || rest - v === 1) { info.textContent = 'BUST'; info.classList.add('bust'); }
+  else if (v === rest) { info.textContent = 'Check!'; info.classList.add('out'); }
+  else info.textContent = `Rest ${rest - v}`;
+}
+
+function x01Key(k) {
+  if (/^\d$/.test(k)) {
+    if (currentPage() !== activePage(compute(game))) scrollToActive();
+    if (x01.input === '0') x01.input = '';
+    if (x01.input.length < 3) x01.input += k;
+    updateEntry();
+    return;
+  }
+  if (k === 'del') {
+    if (x01.input) { x01.input = x01.input.slice(0, -1); updateEntry(); return; }
+    x01Undo();
+    return;
+  }
+  if (k === 'menu') { openMenu(); return; }
+  if (k === 'bust') { x01Submit({ t: 'bust' }); return; }
+  if (k === 'ok') {
+    const v = x01.input === '' ? 0 : +x01.input;
+    if (!isPossibleVisit(v)) return;
+    x01Submit({ t: 'score', v });
+  }
+}
+
+function x01Submit(ev) {
+  if (!pushEvent(ev)) return;
+  x01.input = '';
+  const st = compute(game);
+  const last = st.last;
+  const card = app.querySelector(`.card[data-p="${last.p}"]`);
+  const name = game.cfg.players[last.p];
+  if (last.bust) {
+    flash(card, 'bad');
+    toast(`BUST · ${name}`, 'bad');
+  } else if (last.legWon) {
+    flash(card, 'good');
+    const score = game.cfg.players.map((_, i) => st.stats[i].legs).join(':');
+    toast(st.done ? `${name} gewinnt!` : `Leg an ${name} · ${score}`, 'good');
+  } else if (last.checkout) {
+    flash(card, 'good');
+    toast(`${name} checkt aus · ${st.finished.length}. Platz`, 'good');
+  } else if (last.v === 180) {
+    toast('180!', 'accent');
+  }
+  updateX01();
+  if (st.done) { setTimeout(showResult, 1100); return; }
+  setTimeout(() => scrollToActive(), last.bust || last.checkout ? 450 : 150);
+}
+
+function x01Undo() {
+  if (!game.events.length) { toast('Nichts zum Zurücknehmen'); return; }
+  const st = compute(game);
+  const last = st.last;
+  const name = game.cfg.players[last.p];
+  const what = game.events[game.events.length - 1].t === 'bust' ? 'BUST' : last.v;
+  dialog({
+    title: `${name}: ${what} zurücknehmen?`,
+    text: 'Danach ist dieser Spieler wieder dran.',
+    actions: [
+      { label: 'Zurücknehmen', cls: 'primary', run: () => { popEvent(); updateX01(); scrollToActive(); } },
+      { label: 'Abbrechen' },
+    ],
+  });
+}
+
+/* ================================================================== Hunter */
+
+function renderHunter(feedback) {
+  const { cfg } = game;
+  const st = compute(game);
+  const isHunter = (i) => st.pts[i] === 3;
+  app.innerHTML = `<div class="screen hunter">
+    <div class="ghead">
+      <button class="icon-btn" data-act="menu" aria-label="Menü">${ICON.menu}</button>
+      <div class="turn"><b>${esc(cfg.players[st.active])}</b> ist dran</div>
+      <div class="darts" aria-label="Dart ${st.dart + 1} von 3">${[0, 1, 2].map((d) => `<i class="${d < st.dart ? 'used' : ''}"></i>`).join('')}</div>
+    </div>
+    <div class="feed ${feedback?.kind || ''}">${esc(feedback?.text || `Dart ${st.dart + 1} von 3`)}</div>
+    <div class="hrows">
+      ${cfg.players.map((name, i) => {
+        const out = st.lives[i] === 0;
+        return `<div class="hrow ${i === st.active ? 'active' : ''} ${isHunter(i) ? 'hunter' : ''} ${out ? 'out' : ''}" data-row="${i}">
+          <div class="hnum num">${cfg.numbers[i]}</div>
+          <div class="hinfo">
+            <div class="hname"><span>${esc(name)}</span>${isHunter(i) && !out ? '<em class="htag">HUNTER</em>' : ''}</div>
+            <div class="hstat">
+              <div class="pips">${[0, 1, 2].map((k) => `<i class="${k < st.pts[i] ? 'on' : ''}"></i>`).join('')}</div>
+              <div class="hearts">${Array.from({ length: cfg.lives }, (_, k) => ICON.heart.replace('<svg', `<svg class="${k < st.lives[i] ? '' : 'lost'}"`)).join('')}</div>
+            </div>
+          </div>
+          <div class="hbtns">${[1, 2, 3].map((m) => `<button data-t="${i}" data-m="${m}" ${out ? 'disabled' : ''} aria-label="${['Single', 'Doppel', 'Triple'][m - 1]} ${cfg.numbers[i]}">${'SDT'[m - 1]}</button>`).join('')}</div>
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="gfoot">
+      <button class="btn square" data-act="undo" aria-label="Rückgängig">${ICON.undo}</button>
+      <button class="btn grow" data-act="miss">Daneben</button>
+    </div>
+  </div>`;
+
+  app.querySelector('[data-act="menu"]').onclick = openMenu;
+  app.querySelector('[data-act="miss"]').onclick = () => hunterThrow({ t: 'miss' });
+  app.querySelector('[data-act="undo"]').onclick = hunterUndo;
+  app.querySelector('.hrows').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-t]');
+    if (b && !b.disabled) hunterThrow({ t: 'hit', target: +b.dataset.t, mult: +b.dataset.m });
+  });
+  if (feedback?.flash) flash(app.querySelector(`.hrow[data-row="${feedback.flash.row}"]`), feedback.flash.kind);
+}
+
+function hunterThrow(ev) {
+  if (!pushEvent(ev)) return;
+  const st = compute(game);
+  const L = st.last;
+  const P = game.cfg.players;
+  const label = (m) => ['Single', 'Doppel', 'Triple'][m - 1];
+  let fb;
+  if (L.kind === 'miss') fb = { text: 'Daneben' };
+  else if (L.kind === 'none') fb = { text: 'Kein Effekt' };
+  else if (L.kind === 'build') {
+    fb = L.hunter
+      ? { text: `${P[L.p]} ist jetzt Hunter!`, kind: 'good', flash: { row: L.p, kind: 'good' } }
+      : { text: `${P[L.p]} +${L.gained} Hunter-Punkt${L.gained > 1 ? 'e' : ''}`, kind: 'good' };
+    if (L.gained === 0) fb = { text: 'Schon voll', kind: '' };
+  } else {
+    const who = P[L.t];
+    const parts = [];
+    if (L.fromPts) parts.push(`−${L.fromPts} Pkt`);
+    if (L.fromLives) parts.push(`−${L.fromLives} ♥`);
+    const prefix = L.kind === 'self' ? `Eigentor! ${who}` : `${label(L.ev.mult)} → ${who}`;
+    fb = { text: L.out ? `${who} ist raus!` : `${prefix} ${parts.join(' ')}`, kind: 'bad', flash: { row: L.t, kind: 'bad' } };
+    if (L.out) toast(`${who} ist raus!`, 'bad');
+  }
+  if (st.done) {
+    renderHunter(fb);
+    toast(`${P[st.standings[0]]} gewinnt!`, 'good');
+    setTimeout(showResult, 1200);
+    return;
+  }
+  renderHunter(fb);
+}
+
+function hunterUndo() {
+  if (!game.events.length) { toast('Nichts zum Zurücknehmen'); return; }
+  popEvent();
+  renderHunter({ text: 'Letzter Dart zurückgenommen' });
+}
+
+/* ================================================================= Cricket */
+
+function renderCricket() {
+  const { cfg } = game;
+  const st = compute(game);
+  const lead = st.points[0] === st.points[1] ? -1 : st.points[0] > st.points[1] ? 0 : 1;
+  const cell = (p, r) => {
+    const m = st.marks[p][r];
+    const state = r < st.row ? 'done' : r === st.row ? 'current' : 'locked';
+    return `<button class="ccell ${m === 0 ? 'empty' : ''} ${m >= 3 ? 'closed' : ''}" data-p="${p}" ${state !== 'current' ? 'disabled' : ''} aria-label="${esc(cfg.players[p])} ${CRICKET_ROWS[r] === 25 ? 'Bull' : CRICKET_ROWS[r]}">${MARK[Math.min(m, 3)]}</button>`;
+  };
+  app.innerHTML = `<div class="screen cricket">
+    <div class="chead">
+      ${[0, 1].map((p) => `<div class="cplayer ${lead === p ? 'lead' : ''}" style="grid-column:${p === 0 ? 1 : 3}">
+        <div class="cname">${esc(cfg.players[p])}</div>
+        <div class="cscore num" data-score="${p}">${st.points[p]}</div>
+      </div>`).join('')}
+      <button class="icon-btn cmenu" data-act="menu" aria-label="Menü" style="grid-column:2;grid-row:1">${ICON.menu}</button>
+    </div>
+    <div class="cgrid">
+      ${CRICKET_ROWS.map((num, r) => `<div class="crow ${r < st.row ? 'done' : r === st.row ? 'current' : 'locked'}">
+        ${cell(0, r)}<div class="cnum num">${num === 25 ? 'B' : num}</div>${cell(1, r)}
+      </div>`).join('')}
+    </div>
+    <div class="gfoot">
+      <button class="btn grow" data-act="undo">${ICON.undo} Rückgängig</button>
+    </div>
+  </div>`;
+
+  app.querySelector('[data-act="menu"]').onclick = openMenu;
+  app.querySelector('[data-act="undo"]').onclick = () => {
+    if (!game.events.length) { toast('Nichts zum Zurücknehmen'); return; }
+    popEvent();
+    renderCricket();
+  };
+  app.querySelector('.cgrid').addEventListener('click', (e) => {
+    const b = e.target.closest('.ccell');
+    if (!b || b.disabled) return;
+    if (!pushEvent({ p: +b.dataset.p })) return;
+    const after = compute(game);
+    renderCricket();
+    if (after.last?.kind === 'points') {
+      const s = app.querySelector(`[data-score="${after.last.p}"]`);
+      s?.animate([{ color: 'var(--accent)', transform: 'scale(1.08)' }, { color: 'var(--text)', transform: 'scale(1)' }], { duration: 450 });
+    }
+    if (after.row > st.row) toast(`Weiter mit ${CRICKET_ROWS[after.row] === 25 ? 'Bull' : CRICKET_ROWS[after.row]}`, 'accent');
+    if (after.done) {
+      toast(`${cfg.players[after.winner]} gewinnt!`, 'good');
+      setTimeout(showResult, 1100);
+    }
+  });
+}
+
+/* ================================================================ Ergebnis */
+
+function showResult() {
+  keepAwake(false);
+  const { cfg } = game;
+  const st = compute(game);
+  const P = cfg.players;
+  const winner = P[st.standings[0]];
+  const kind = kindOf(cfg);
+
+  const meta = (i) => {
+    if (cfg.type === 'x01') {
+      return cfg.legsToWin > 1 ? `${st.stats[i].legs} Legs` : (st.finished.includes(i) ? 'ausgecheckt' : `Rest ${st.rests[i]}`);
+    }
+    if (cfg.type === 'cricket') return `${st.points[i]} Punkte`;
+    return st.lives[i] > 0 ? `${st.lives[i]} ♥ übrig` : 'raus';
+  };
+
+  let statsTable = '';
+  if (cfg.type === 'x01') {
+    statsTable = `<div class="section-label" style="margin-top:22px"><span>Statistik</span></div>
+      <table class="stats num">
+        <tr><th>Spieler</th><th>Ø</th><th>Max</th><th>100+</th><th>140+</th><th>180</th></tr>
+        ${st.standings.map((i) => `<tr><td>${esc(P[i])}</td><td>${st.avg(i).toFixed(1)}</td><td>${st.stats[i].high}</td><td>${st.stats[i].c100}</td><td>${st.stats[i].c140}</td><td>${st.stats[i].c180}</td></tr>`).join('')}
+      </table>`;
+  }
+
+  app.innerHTML = `<div class="screen result">
+    <div class="result-body">
+      <div class="winner">${ICON.trophy}<h1>${esc(winner)} gewinnt!</h1><p>${esc(GAMES[kind].title)}${cfg.type === 'x01' && cfg.legsToWin > 1 ? ` · First to ${cfg.legsToWin}` : ''}</p></div>
+      ${P.length > 1 ? `<ol class="ranking">${st.standings.map((i, k) => `<li>
+        <span class="place num">${k + 1}</span><span class="rname">${esc(P[i])}</span><span class="rmeta num">${esc(meta(i))}</span>
+      </li>`).join('')}</ol>` : ''}
+      ${statsTable}
+    </div>
+    <div class="result-foot">
+      <div class="row">
+        <button class="btn" data-act="new">Neues Spiel</button>
+        <button class="btn primary" data-act="again">Revanche</button>
+      </div>
+      <button class="btn ghost" data-act="undo">Letzte Eingabe zurücknehmen</button>
+    </div>
+  </div>`;
+
+  app.querySelector('[data-act="again"]').onclick = () => {
+    // Startspieler wechselt: Reihenfolge um eins weiterdrehen
+    const rot = P.length > 1 ? [...P.slice(1), P[0]] : [...P];
+    if (cfg.type === 'hunter') { clearGame(); showAssign(rot, cfg.lives); return; }
+    startGame({ ...cfg, players: rot });
+  };
+  app.querySelector('[data-act="new"]').onclick = () => { clearGame(); showHome(); };
+  app.querySelector('[data-act="undo"]').onclick = () => { popEvent(); showGame(); };
+}
+
+/* =================================================================== Start */
+
+function boot() {
+  const saved = store.get(LS.game, null);
+  showHome();
+  if (saved && saved.cfg && Array.isArray(saved.events)) {
+    let st;
+    try { st = compute(saved); } catch { st = null; }
+    if (!st || st.done) { store.del(LS.game); return; }
+    const kind = kindOf(saved.cfg);
+    dialog({
+      title: 'Laufendes Spiel fortsetzen?',
+      text: `${GAMES[kind].title} · ${saved.cfg.players.join(', ')}`,
+      actions: [
+        { label: 'Fortsetzen', cls: 'primary', run: () => { game = saved; showGame(); } },
+        { label: 'Neues Spiel', run: () => store.del(LS.game) },
+      ],
+    });
+  }
+}
+
+boot();
+
+// Offline-Cache nur in der echten Installation, nicht beim lokalen Entwickeln
+const isLocal = ['localhost', '127.0.0.1', ''].includes(location.hostname);
+if ('serviceWorker' in navigator && !isLocal) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
