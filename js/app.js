@@ -4,7 +4,7 @@ import { checkoutFor, isPossibleVisit } from './checkout.js';
 /* =================================================================== Basis */
 
 const app = document.getElementById('app');
-const LS = { names: 'dartboard.names', game: 'dartboard.game', setup: 'dartboard.setup' };
+const LS = { names: 'dartboard.names', game: 'dartboard.game', setup: 'dartboard.setup', seeded: 'dartboard.seeded' };
 
 const store = {
   get(k, def) {
@@ -193,6 +193,17 @@ function showHome() {
 let setup = null;
 
 function savedNames() { return store.get(LS.names, []); }
+
+// Beispielnamen für alle: werden einmalig in die gespeicherten Namen übernommen,
+// danach wie eigene Namen behandelt (über "Bearbeiten" löschbar, bleiben gelöscht).
+const DEFAULT_NAMES = ['Uli', 'Simon', 'Peda', 'Felix', 'Chris', 'Bini', 'Flo'];
+function seedNames() {
+  if (store.get(LS.seeded, false)) return;
+  const have = savedNames();
+  const add = DEFAULT_NAMES.filter((n) => !have.some((h) => h.toLowerCase() === n.toLowerCase()));
+  store.set(LS.names, [...have, ...add].slice(0, 40));
+  store.set(LS.seeded, true);
+}
 
 function showSetup(kind, players) {
   const last = store.get(LS.setup, {});
@@ -848,6 +859,7 @@ function showResult() {
 /* =================================================================== Start */
 
 function boot() {
+  seedNames();
   const saved = store.get(LS.game, null);
   showHome();
   if (saved && saved.cfg && Array.isArray(saved.events)) {
