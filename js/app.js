@@ -93,6 +93,19 @@ function flash(el, kind) {
   el.classList.add(cls);
 }
 
+// Vollbild schwarz mit großer weißer Schrift, verschwindet nach ca. 1,5 s (Tipp schließt sofort)
+function easterEgg(text) {
+  document.querySelector('.egg')?.remove();
+  const el = document.createElement('div');
+  el.className = 'egg';
+  el.textContent = text;
+  const close = () => el.remove();
+  el.addEventListener('click', close);
+  el.addEventListener('animationend', close);
+  setTimeout(close, 1700); // falls die Animation nicht läuft
+  document.body.appendChild(el);
+}
+
 /* -------------------------------------------------------- Bildschirm an */
 
 let wakeLock = null, wantWake = false;
@@ -636,6 +649,8 @@ function x01Submit(ev) {
     toast(`${name} checkt aus · ${st.finished.length}. Platz`, 'good');
   } else if (last.v === 180) {
     toast('180!', 'accent');
+  } else if (last.v === 60) {
+    easterEgg('59+1');
   }
   updateX01();
   if (st.done) { setTimeout(showResult, 1100); return; }

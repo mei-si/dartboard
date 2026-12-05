@@ -612,8 +612,25 @@ svg { display: block; }
 @keyframes flash-bad { 0%, 30% { background-color: var(--red-soft); border-color: var(--red); } }
 @keyframes flash-good { 0%, 30% { background-color: var(--green-soft); border-color: var(--green); } }
 
+/* ---------- Easteregg (60 bei X01) ---------- */
+
+.egg {
+  position: fixed; inset: 0; z-index: 1000;
+  display: grid; place-items: center;
+  background: #000; color: #fff;
+  font-size: min(30vw, calc(170 * var(--u)));
+  font-weight: 900; letter-spacing: -.03em;
+  animation: egg 1.6s ease-in-out forwards;
+}
+@keyframes egg {
+  0% { opacity: 0; }
+  10%, 82% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  .egg { animation: none !important; } /* ohne Einblenden, verschwindet per Timer */
 }
 
 /* Querformat: Hinweis statt verzerrtem Layout */
