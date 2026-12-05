@@ -100,63 +100,91 @@ test('X01: Legs, Startspieler wechselt, Match endet bei First to 2', () => {
   assert.deepEqual(r.standings, [0, 1]);
 });
 
-const hunter = (n) => ({ type: 'hunter', players: Array.from({ length: n }, (_, i) => 'P' + i), numbers: [20, 19, 18, 17, 16, 15].slice(0, n), lives: 3 });
-const hit = (target, mult) => ({ t: 'hit', target, mult });
-const miss = { t: 'miss' };
+const hunter = (n, lives = 3) => ({ type: 'hunter', players: Array.from({ length: n }, (_, i) => 'P' + i), numbers: [20, 19, 18, 17, 16, 15].slice(0, n), lives });
+// k Tipps auf die Kachel von Spieler t (Doppel = 2 Tipps, Triple = 3 Tipps)
+const hit = (t, k = 1) => Array.from({ length: k }, () => ({ t: 'hit', target: t }));
+const next = { t: 'next' };
 
-test('Hunter: Punkte aufbauen, Überschuss verfällt', () => {
-  const r = computeHunter(hunter(2), [hit(0, 2), hit(0, 3)]);
+test('Hunter: Aufbauen auf eigener Zahl, Überschuss verfällt', () => {
+  const r = computeHunter(hunter(2), [...hit(0, 2), ...hit(0, 3)]);
   assert.equal(r.pts[0], 3);
-});
-
-test('Hunter: Treffer ohne Hunter-Status bewirkt nichts', () => {
-  const r = computeHunter(hunter(2), [hit(1, 3), miss, miss]);
-  assert.deepEqual(r.pts, [0, 0]);
-  assert.deepEqual(r.lives, [3, 3]);
-  assert.equal(r.active, 1);
-});
-
-test('Hunter: Schaden erst Punkte, dann Leben; Hunter-Status geht verloren', () => {
-  // A wird Hunter, B baut 2 Punkte, A trifft B Triple: 2 Punkte + 1 Leben
-  const r = computeHunter(hunter(2), [hit(0, 3), miss, miss, hit(1, 2), miss, miss, hit(1, 3)]);
-  assert.deepEqual(r.pts, [3, 0]);
-  assert.deepEqual(r.lives, [3, 2]);
-  // A trifft sich selbst Doppel: verliert 2 Punkte, kein Hunter mehr, dann baut er wieder auf
-  const r2 = computeHunter(hunter(2), [hit(0, 3), miss, miss, miss, miss, miss, hit(0, 2), hit(0, 1), hit(1, 3)]);
-  assert.deepEqual(r2.pts, [2, 0]);
-  assert.deepEqual(r2.lives, [3, 3], 'Angriff ohne Hunter-Status wirkt nicht');
-});
-
-test('Hunter: Eigentor als Hunter kostet erst die Hunter-Punkte', () => {
-  const ev = [hit(0, 3), miss, miss, miss, miss, miss, // A Hunter
-    hit(0, 3), hit(0, 1)]; // -3 Punkte (kein Hunter mehr), dann wieder +1
-  const r = computeHunter(hunter(2), ev);
-  assert.deepEqual(r.pts, [1, 0]);
-  assert.deepEqual(r.lives, [3, 3]);
-});
-
-test('Hunter: Angriff bis zum Ausscheiden beendet das Spiel', () => {
-  const ev = [hit(0, 3), hit(1, 3), hit(1, 3)]; // A Hunter, B -3 Leben
-  const r = computeHunter(hunter(2), ev);
-  assert.equal(r.lives[1], 0);
-  assert.equal(r.done, true);
-  assert.deepEqual(r.standings, [0, 1]);
-});
-
-test('Hunter: Treffer auf ausgeschiedenen Spieler bewirkt nichts', () => {
-  const ev = [hit(0, 3), hit(2, 3), hit(2, 3), miss, miss, miss, hit(2, 3)];
-  const r = computeHunter(hunter(3), ev);
-  assert.deepEqual(r.lives, [3, 3, 0]);
+  assert.equal(r.turn.length, 3, 'nur 3 Treffer zählen');
   assert.equal(r.last.kind, 'none');
 });
 
-test('Hunter: Ausgeschiedene werden übersprungen, Reihenfolge der Plätze', () => {
-  const ev = [hit(0, 3), hit(2, 3), hit(2, 3), // A Hunter, C: -3, -3 → raus
-    miss, miss, miss]; // B
-  const r = computeHunter(hunter(3), ev);
-  assert.equal(r.lives[2], 0);
-  assert.equal(r.active, 0, 'C wird übersprungen');
+test('Hunter: fremde Zahl ohne Hunter-Status ist gesperrt, Weiter wechselt den Spieler', () => {
+  const r = computeHunter(hunter(2), hit(1, 3));
+  assert.deepEqual(r.pts, [0, 0]);
+  assert.deepEqual(r.lives, [3, 3]);
+  assert.deepEqual(r.targets, [true, false]);
+  const r2 = computeHunter(hunter(2), [...hit(1, 3), next]);
+  assert.equal(r2.active, 1);
+  assert.deepEqual(r2.turn, []);
+});
+
+test('Hunter: ganze Runde – Triple aufbauen, Doppel und Triple auf zwei Gegner', () => {
+  const r = computeHunter(hunter(3), [...hit(0, 3), ...hit(1, 2), ...hit(2, 3)]);
+  assert.deepEqual(r.pts, [3, 0, 0]);
+  assert.deepEqual(r.lives, [3, 1, 0]);
+  assert.equal(r.active, 0, 'Runde endet erst mit Weiter');
+  assert.equal(r.turn.length, 8);
   assert.equal(r.done, false);
+  const r2 = computeHunter(hunter(3), [...hit(0, 3), ...hit(1, 2), ...hit(2, 3), next]);
+  assert.equal(r2.active, 1);
+});
+
+test('Hunter: Schaden erst Punkte, dann Leben; Hunter-Status geht verloren', () => {
+  const r = computeHunter(hunter(2), [...hit(0, 3), next, ...hit(1, 2), next, ...hit(1, 3)]);
+  assert.deepEqual(r.pts, [3, 0]);
+  assert.deepEqual(r.lives, [3, 2]);
+  // B ist Hunter, verliert durch A einen Punkt und muss neu aufbauen
+  const ev = [...hit(0, 3), next, ...hit(1, 3), next, ...hit(1, 1), next];
+  const r2 = computeHunter(hunter(2), ev);
+  assert.deepEqual(r2.pts, [3, 2]);
+  assert.deepEqual(r2.targets, [false, true], 'B kann A nicht angreifen, aber wieder aufbauen');
+  const r3 = computeHunter(hunter(2), [...ev, ...hit(0), ...hit(1)]);
+  assert.deepEqual(r3.pts, [3, 3]);
+  assert.deepEqual(r3.lives, [3, 3]);
+});
+
+test('Hunter: kein Eigentor – eigene Zahl als Hunter bewirkt nichts', () => {
+  const r = computeHunter(hunter(2), [...hit(0, 3), next, next, ...hit(0, 3)]);
+  assert.deepEqual(r.pts, [3, 0]);
+  assert.deepEqual(r.lives, [3, 3]);
+  assert.deepEqual(r.targets, [false, true]);
+});
+
+test('Hunter: Angriff bis zum Ausscheiden beendet das Spiel', () => {
+  const r = computeHunter(hunter(2), [...hit(0, 3), ...hit(1, 3)]);
+  assert.equal(r.lives[1], 0);
+  assert.equal(r.done, true);
+  assert.deepEqual(r.standings, [0, 1]);
+  assert.deepEqual(r.targets, [false, false]);
+});
+
+test('Hunter: Ausgeschiedene sind gesperrt und werden übersprungen', () => {
+  const r = computeHunter(hunter(3), [...hit(0, 3), ...hit(2, 3), ...hit(2)]);
+  assert.deepEqual(r.lives, [3, 3, 0]);
+  assert.equal(r.last.kind, 'none');
+  assert.equal(r.targets[2], false);
+  const r2 = computeHunter(hunter(3), [...hit(0, 3), ...hit(2, 3), next, next]);
+  assert.equal(r2.active, 0, 'C wird übersprungen');
+  assert.equal(r2.done, false);
+});
+
+test('Hunter: höchstens 9 Treffer pro Runde', () => {
+  const r = computeHunter(hunter(2, 9), [...hit(0, 3), ...hit(1, 7)]);
+  assert.equal(r.lives[1], 3);
+  assert.equal(r.turn.length, 9);
+  assert.deepEqual(r.targets, [false, false]);
+});
+
+test('Hunter: Rückgängig über die Rundengrenze stellt die Runde wieder her', () => {
+  const ev = [...hit(0, 3), ...hit(1, 2), next];
+  const r = computeHunter(hunter(2), ev.slice(0, -1));
+  assert.equal(r.active, 0);
+  assert.equal(r.turn.length, 5);
+  assert.deepEqual(r.lives, [3, 1]);
 });
 
 const tap = (p) => ({ p });

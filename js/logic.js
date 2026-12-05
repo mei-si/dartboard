@@ -89,12 +89,15 @@ export function validVisit(v) {
 
 /* --------------------------------------------------------------- Hunter */
 
+export const MAX_HUNTER_HITS = 9;
+
 export function computeHunter(cfg, events) {
   const n = cfg.players.length;
   const pts = cfg.players.map(() => 0);
   const lives = cfg.players.map(() => cfg.lives);
   const out = [];
-  let active = 0, dart = 0, done = false, last = null;
+  let active = 0, done = false, last = null;
+  let turn = []; // Treffer der laufenden Runde: { t, kind, hunter?, out? }
 
   const alive = (i) => lives[i] > 0;
   const aliveCount = () => lives.filter((l) => l > 0).length;
@@ -105,48 +108,47 @@ export function computeHunter(cfg, events) {
     }
     return p;
   };
-  const damage = (t, m) => {
-    const fromPts = Math.min(pts[t], m);
-    pts[t] -= fromPts;
-    const fromLives = Math.min(lives[t], m - fromPts);
-    lives[t] -= fromLives;
-    if (lives[t] === 0) out.push(t);
-    return { fromPts, fromLives, out: lives[t] === 0 };
+  // Eigene Zahl zählt nur bis 3, fremde Zahlen nur als Hunter; Ausgeschiedene nie.
+  // Mehr als 9 Treffer (3 Triple) gehen in einer Runde nicht.
+  const canHit = (p, t) => {
+    if (!alive(t) || turn.length >= MAX_HUNTER_HITS) return false;
+    return t === p ? pts[p] < 3 : pts[p] === 3;
   };
 
   for (const ev of events) {
     if (done) break;
     const p = active;
-    last = { p, ev, kind: 'miss' };
 
-    if (ev.t === 'hit') {
-      const t = ev.target, m = ev.mult;
-      if (t === p) {
-        if (pts[p] < 3) {
-          const before = pts[p];
-          pts[p] = Math.min(3, pts[p] + m);
-          last = { p, ev, kind: 'build', gained: pts[p] - before, hunter: pts[p] === 3 };
-        } else {
-          last = { p, ev, kind: 'self', t: p, ...damage(p, m) };
-        }
-      } else if (pts[p] === 3 && alive(t)) {
-        last = { p, ev, kind: 'attack', t, ...damage(t, m) };
-      } else {
-        last = { p, ev, kind: 'none', t };
-      }
-    }
-
-    dart++;
-    if (aliveCount() <= 1) { done = true; break; }
-    if (!alive(p) || dart >= 3) {
-      dart = 0;
+    if (ev.t === 'next') {
       active = nextAlive(p);
+      turn = [];
+      last = { p, kind: 'next' };
+      continue;
     }
+    if (ev.t !== 'hit') continue;
+
+    const t = ev.target;
+    if (!canHit(p, t)) { last = { p, t, kind: 'none' }; continue; }
+
+    if (t === p) {
+      pts[p] += 1;
+      last = { p, t, kind: 'build', hunter: pts[p] === 3 };
+    } else if (pts[t] > 0) {
+      pts[t] -= 1;
+      last = { p, t, kind: 'attack', fromPts: 1, fromLives: 0, out: false };
+    } else {
+      lives[t] -= 1;
+      if (lives[t] === 0) out.push(t);
+      last = { p, t, kind: 'attack', fromPts: 0, fromLives: 1, out: lives[t] === 0 };
+    }
+    turn.push({ t, kind: last.kind, hunter: !!last.hunter, out: !!last.out });
+    if (aliveCount() <= 1) done = true;
   }
 
   const winners = cfg.players.map((_, i) => i).filter(alive);
   const standings = [...winners, ...[...out].reverse()];
-  return { pts, lives, out, active, dart, done, last, standings };
+  const targets = cfg.players.map((_, t) => !done && canHit(active, t));
+  return { pts, lives, out, active, next: nextAlive(active), turn, targets, done, last, standings };
 }
 
 /* -------------------------------------------------------------- Cricket */

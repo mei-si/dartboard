@@ -1,4 +1,4 @@
-import { compute, CRICKET_ROWS } from './logic.js';
+import { compute, CRICKET_ROWS, MAX_HUNTER_HITS } from './logic.js';
 import { checkoutFor, isPossibleVisit } from './checkout.js';
 
 /* =================================================================== Basis */
@@ -25,6 +25,7 @@ const ICON = {
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   grip: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>',
   shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h4v4M4 20L20 4M20 16v4h-4M15 15l5 5M4 4l5 5"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   heart: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.5-9.2C1 8.2 3.3 4.5 7 4.5c2 0 3.6 1.1 5 3 1.4-1.9 3-3 5-3 3.7 0 6 3.7 4.5 7.3C19.5 16.4 12 21 12 21z"/></svg>',
   trophy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v4M8 21h8M9 18h6"/></svg>',
   board: '<svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="21" stroke="currentColor" stroke-width="3"/><circle cx="24" cy="24" r="13" stroke="currentColor" stroke-width="3" opacity=".55"/><circle cx="24" cy="24" r="5" fill="currentColor"/></svg>',
@@ -635,85 +636,106 @@ function x01Undo() {
 
 /* ================================================================== Hunter */
 
-function renderHunter(feedback) {
+// Treffer der Runde zusammenfassen: aufeinanderfolgende Tipps auf dieselbe Kachel = eine Zeile
+function hunterTurnChips(st, P) {
+  const groups = [];
+  for (const h of st.turn) {
+    const g = groups[groups.length - 1];
+    if (g && g.t === h.t && g.kind === h.kind) { g.n++; g.hunter ||= h.hunter; g.out ||= h.out; }
+    else groups.push({ ...h, n: 1 });
+  }
+  return groups.map((g) => {
+    if (g.kind === 'build') return `<span class="hchip good">${g.hunter ? `+${g.n} → Hunter` : `+${g.n} Pkt`}</span>`;
+    return `<span class="hchip bad">${esc(P[g.t])} ${g.out ? 'raus' : `−${g.n}`}</span>`;
+  }).join('');
+}
+
+function renderHunter(flashRow, flashKind) {
   const { cfg } = game;
   const st = compute(game);
-  const isHunter = (i) => st.pts[i] === 3;
+  const P = cfg.players;
+  const me = st.active;
+  const meHunter = st.pts[me] === 3;
+  const n = P.length;
+  const cols = n <= 3 ? 'one' : (n % 2 ? 'odd' : '');
+  const hint = meHunter
+    ? 'Treffer bei Gegnern antippen'
+    : `Eigene ${cfg.numbers[me]} antippen`;
+
   app.innerHTML = `<div class="screen hunter">
     <div class="ghead">
       <button class="icon-btn" data-act="menu" aria-label="Menü">${ICON.menu}</button>
-      <div class="turn"><b>${esc(cfg.players[st.active])}</b> ist dran</div>
-      <div class="darts" aria-label="Dart ${st.dart + 1} von 3">${[0, 1, 2].map((d) => `<i class="${d < st.dart ? 'used' : ''}"></i>`).join('')}</div>
+      <div class="turn"><b>${esc(P[me])}</b> wirft</div>
+      ${meHunter ? '<em class="htag">HUNTER</em>' : ''}
     </div>
-    <div class="feed ${feedback?.kind || ''}">${esc(feedback?.text || `Dart ${st.dart + 1} von 3`)}</div>
-    <div class="hrows">
-      ${cfg.players.map((name, i) => {
+    <div class="hlog">${st.turn.length ? hunterTurnChips(st, P) : `<span class="hint">${hint} · Doppel 2×, Triple 3×</span>`}</div>
+    <div class="hgrid ${cols}">
+      ${P.map((name, i) => {
         const out = st.lives[i] === 0;
-        return `<div class="hrow ${i === st.active ? 'active' : ''} ${isHunter(i) ? 'hunter' : ''} ${out ? 'out' : ''}" data-row="${i}">
-          <div class="hnum num">${cfg.numbers[i]}</div>
-          <div class="hinfo">
-            <div class="hname"><span>${esc(name)}</span>${isHunter(i) && !out ? '<em class="htag">HUNTER</em>' : ''}</div>
-            <div class="hstat">
-              <div class="pips">${[0, 1, 2].map((k) => `<i class="${k < st.pts[i] ? 'on' : ''}"></i>`).join('')}</div>
-              <div class="hearts">${Array.from({ length: cfg.lives }, (_, k) => ICON.heart.replace('<svg', `<svg class="${k < st.lives[i] ? '' : 'lost'}"`)).join('')}</div>
-            </div>
+        const hunter = st.pts[i] === 3 && !out;
+        const locked = !st.targets[i];
+        const tag = out ? '<em class="htag dim">RAUS</em>' : hunter ? '<em class="htag">HUNTER</em>' : (locked && i !== me ? ICON.lock : '');
+        return `<button class="htile ${i === me ? 'active' : ''} ${hunter ? 'hunter' : ''} ${out ? 'out' : ''} ${locked ? 'locked' : ''}" data-t="${i}"
+            aria-disabled="${locked}" aria-label="${esc(name)}, Zahl ${cfg.numbers[i]}, ${st.pts[i]} Punkte, ${st.lives[i]} Leben">
+          <div class="htop"><span class="hn">${esc(name)}</span>${tag}</div>
+          <div class="hbig num">${cfg.numbers[i]}</div>
+          <div class="hfoot">
+            <div class="pips">${[0, 1, 2].map((k) => `<i class="${k < st.pts[i] ? 'on' : ''}"></i>`).join('')}</div>
+            <div class="hearts">${Array.from({ length: cfg.lives }, (_, k) => ICON.heart.replace('<svg', `<svg class="${k < st.lives[i] ? '' : 'lost'}"`)).join('')}</div>
           </div>
-          <div class="hbtns">${[1, 2, 3].map((m) => `<button data-t="${i}" data-m="${m}" ${out ? 'disabled' : ''} aria-label="${['Single', 'Doppel', 'Triple'][m - 1]} ${cfg.numbers[i]}">${'SDT'[m - 1]}</button>`).join('')}</div>
-        </div>`;
+        </button>`;
       }).join('')}
     </div>
     <div class="gfoot">
       <button class="btn square" data-act="undo" aria-label="Rückgängig">${ICON.undo}</button>
-      <button class="btn grow" data-act="miss">Daneben</button>
+      <button class="btn grow primary" data-act="next">Weiter · ${esc(P[st.next])}</button>
     </div>
   </div>`;
 
   app.querySelector('[data-act="menu"]').onclick = openMenu;
-  app.querySelector('[data-act="miss"]').onclick = () => hunterThrow({ t: 'miss' });
   app.querySelector('[data-act="undo"]').onclick = hunterUndo;
-  app.querySelector('.hrows').addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-t]');
-    if (b && !b.disabled) hunterThrow({ t: 'hit', target: +b.dataset.t, mult: +b.dataset.m });
+  app.querySelector('[data-act="next"]').onclick = hunterNext;
+  app.querySelector('.hgrid').addEventListener('click', (e) => {
+    const b = e.target.closest('.htile');
+    if (b) hunterTap(+b.dataset.t);
   });
-  if (feedback?.flash) flash(app.querySelector(`.hrow[data-row="${feedback.flash.row}"]`), feedback.flash.kind);
+  if (flashRow != null) flash(app.querySelector(`.htile[data-t="${flashRow}"]`), flashKind);
 }
 
-function hunterThrow(ev) {
-  if (!pushEvent(ev)) return;
-  const st = compute(game);
-  const L = st.last;
+function hunterTap(t) {
+  const before = compute(game);
+  if (before.done) return;
   const P = game.cfg.players;
-  const label = (m) => ['Single', 'Doppel', 'Triple'][m - 1];
-  let fb;
-  if (L.kind === 'miss') fb = { text: 'Daneben' };
-  else if (L.kind === 'none') fb = { text: 'Kein Effekt' };
-  else if (L.kind === 'build') {
-    fb = L.hunter
-      ? { text: `${P[L.p]} ist jetzt Hunter!`, kind: 'good', flash: { row: L.p, kind: 'good' } }
-      : { text: `${P[L.p]} +${L.gained} Hunter-Punkt${L.gained > 1 ? 'e' : ''}`, kind: 'good' };
-    if (L.gained === 0) fb = { text: 'Schon voll', kind: '' };
-  } else {
-    const who = P[L.t];
-    const parts = [];
-    if (L.fromPts) parts.push(`−${L.fromPts} Pkt`);
-    if (L.fromLives) parts.push(`−${L.fromLives} ♥`);
-    const prefix = L.kind === 'self' ? `Eigentor! ${who}` : `${label(L.ev.mult)} → ${who}`;
-    fb = { text: L.out ? `${who} ist raus!` : `${prefix} ${parts.join(' ')}`, kind: 'bad', flash: { row: L.t, kind: 'bad' } };
-    if (L.out) toast(`${who} ist raus!`, 'bad');
-  }
-  if (st.done) {
-    renderHunter(fb);
-    toast(`${P[st.standings[0]]} gewinnt!`, 'good');
-    setTimeout(showResult, 1200);
+  if (!before.targets[t]) {
+    const me = before.active;
+    if (before.lives[t] === 0) toast(`${P[t]} ist raus`);
+    else if (before.turn.length >= MAX_HUNTER_HITS) toast('Mehr als 3 Triple geht nicht');
+    else if (t === me) toast('Schon Hunter, die eigene Zahl zählt nicht mehr');
+    else toast('Erst Hunter werden, dann angreifen');
     return;
   }
-  renderHunter(fb);
+  if (!pushEvent({ t: 'hit', target: t })) return;
+  const st = compute(game);
+  const L = st.last;
+  if (L.kind === 'attack' && L.out) toast(`${P[t]} ist raus!`, 'bad');
+  else if (L.kind === 'build' && L.hunter) toast(`${P[t]} ist Hunter!`, 'good');
+  renderHunter(t, L.kind === 'attack' ? 'bad' : 'good');
+  if (st.done) {
+    toast(`${P[st.standings[0]]} gewinnt!`, 'good');
+    setTimeout(showResult, 1200);
+  }
+}
+
+function hunterNext() {
+  if (!pushEvent({ t: 'next' })) return;
+  renderHunter();
 }
 
 function hunterUndo() {
   if (!game.events.length) { toast('Nichts zum Zurücknehmen'); return; }
-  popEvent();
-  renderHunter({ text: 'Letzter Dart zurückgenommen' });
+  const ev = popEvent();
+  renderHunter();
+  if (ev.t === 'next') toast(`Zurück zu ${game.cfg.players[compute(game).active]}`);
 }
 
 /* ================================================================= Cricket */
@@ -831,7 +853,9 @@ function boot() {
   if (saved && saved.cfg && Array.isArray(saved.events)) {
     let st;
     try { st = compute(saved); } catch { st = null; }
-    if (!st || st.done) { store.del(LS.game); return; }
+    // Hunter-Spiele aus der alten Version (Eingabe pro Dart) passen nicht mehr zur neuen Logik
+    const oldHunter = saved.cfg.type === 'hunter' && saved.events.some((e) => e.t === 'miss' || 'mult' in e);
+    if (!st || st.done || oldHunter) { store.del(LS.game); return; }
     const kind = kindOf(saved.cfg);
     dialog({
       title: 'Laufendes Spiel fortsetzen?',
