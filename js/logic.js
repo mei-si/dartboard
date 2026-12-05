@@ -202,3 +202,12 @@ export function compute(game) {
   if (cfg.type === 'hunter') return computeHunter(cfg, events);
   return computeCricket(cfg, events);
 }
+
+/** Revanche: umgekehrte Rangliste, der Letzte beginnt, der Sieger wirft zuletzt. */
+export function rematchPlayers(game) {
+  const { standings } = compute(game);
+  const n = game.cfg.players.length;
+  const complete = standings.length === n && new Set(standings).size === n;
+  const order = complete ? [...standings].reverse() : game.cfg.players.map((_, i) => i);
+  return order.map((i) => game.cfg.players[i]);
+}

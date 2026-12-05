@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkoutFor, dartValue, isPossibleVisit } from '../js/checkout.js';
-import { computeX01, computeHunter, computeCricket, isBust } from '../js/logic.js';
+import { computeX01, computeHunter, computeCricket, isBust, rematchPlayers } from '../js/logic.js';
 
 const isDouble = (d) => d === 'Bull' || d[0] === 'D';
 const validDart = (d) => {
@@ -264,4 +264,28 @@ test('Cricket: Gleichstand → wer Bull zuerst zu hat', () => {
   const r = computeCricket({ players: ['A', 'B'] }, ev);
   assert.equal(r.done, true);
   assert.equal(r.winner, 1);
+});
+
+test('Revanche: Rangliste von hinten, der Letzte beginnt', () => {
+  // X01 um die Plätze: B checkt zuerst aus, dann C, A bleibt Letzter
+  const ev = [s(0), s(180), s(0), s(0), s(121), s(180), s(0), s(121)];
+  assert.deepEqual(rematchPlayers({ cfg: x01(['A', 'B', 'C']), events: ev }), ['A', 'C', 'B']);
+  // X01 mit Legs: A gewinnt 2:1
+  const legs = [s(180), s(0), s(121), s(180), s(0), s(121), s(180), s(0), s(121)];
+  assert.deepEqual(rematchPlayers({ cfg: x01(['A', 'B'], { legsToWin: 2 }), events: legs }), ['B', 'A']);
+  // Hunter: P2 fliegt zuerst raus, dann P1
+  const h = [...hit(0, 3), ...hit(2, 3), ...hit(1, 3)];
+  assert.deepEqual(rematchPlayers({ cfg: hunter(3), events: h }), ['P2', 'P1', 'P0']);
+  // Cricket: B gewinnt → A beginnt
+  const c = [];
+  for (let i = 0; i < 6; i++) c.push(...taps(0, 3), ...taps(1, 3));
+  c.push(...taps(1, 3));
+  assert.deepEqual(rematchPlayers({ cfg: { players: ['A', 'B'] }, events: c }), ['A', 'B']);
+  // Cricket: A gewinnt → B beginnt
+  const c2 = [];
+  for (let i = 0; i < 6; i++) c2.push(...taps(0, 3), ...(i === 0 ? taps(0, 1) : []), ...taps(1, 3));
+  c2.push(...taps(0, 3));
+  assert.deepEqual(rematchPlayers({ cfg: { players: ['A', 'B'] }, events: c2 }), ['B', 'A']);
+  // Solo bleibt solo
+  assert.deepEqual(rematchPlayers({ cfg: x01(['A']), events: [s(180), s(121)] }), ['A']);
 });

@@ -1,4 +1,4 @@
-import { compute, isBust, CRICKET_ROWS, MAX_HUNTER_HITS } from './logic.js';
+import { compute, isBust, rematchPlayers, CRICKET_ROWS, MAX_HUNTER_HITS } from './logic.js';
 import { checkoutFor, isPossibleVisit } from './checkout.js';
 
 /* =================================================================== Basis */
@@ -211,7 +211,7 @@ function showHome() {
   showVersion();
 }
 
-// Version aus dem Offline-Cache anzeigen (dartboard-v5 → „Version 5“), damit man sieht, was läuft
+// Version aus dem Offline-Cache anzeigen (dartboard-v1.8 → „Version 1.8“), damit man sieht, was läuft
 function showVersion() {
   if (!('caches' in window)) return;
   caches.keys().then((keys) => {
@@ -947,10 +947,10 @@ function showResult() {
   </div>`;
 
   app.querySelector('[data-act="again"]').onclick = () => {
-    // Startspieler wechselt: Reihenfolge um eins weiterdrehen
-    const rot = P.length > 1 ? [...P.slice(1), P[0]] : [...P];
-    if (cfg.type === 'hunter') { clearGame(); showAssign(rot, cfg.lives); return; }
-    startGame({ ...cfg, players: rot });
+    // Wer schlechter war, beginnt: Reihenfolge = Rangliste von hinten
+    const order = rematchPlayers(game);
+    if (cfg.type === 'hunter') { clearGame(); showAssign(order, cfg.lives); return; }
+    startGame({ ...cfg, players: order });
   };
   app.querySelector('[data-act="new"]').onclick = () => { clearGame(); showHome(); };
   app.querySelector('[data-act="undo"]').onclick = () => { popEvent(); showGame(); };
