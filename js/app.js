@@ -94,8 +94,8 @@ function dialog({ title, text = '', actions }) {
 
 function flash(el, kind) {
   if (!el) return;
-  const cls = kind === 'bad' ? 'flash-bad' : 'flash-good';
-  el.classList.remove('flash-bad', 'flash-good');
+  const cls = kind === 'bad' ? 'flash-bad' : kind === 'gold' ? 'flash-gold' : 'flash-good';
+  el.classList.remove('flash-bad', 'flash-good', 'flash-gold');
   void el.offsetWidth;
   el.classList.add(cls);
 }
@@ -742,11 +742,21 @@ function hunterTurnChips(st, P) {
     const g = groups[groups.length - 1];
     if (g && g.t === h.t && g.kind === h.kind) { g.n++; g.hunter ||= h.hunter; g.out ||= h.out; }
     else groups.push({ ...h, n: 1 });
+    if (h.bonus) groups.push({ t: h.t, kind: 'bonus' });
   }
   return groups.map((g) => {
     if (g.kind === 'build') return `<span class="hchip good">${g.hunter ? `+${g.n} → Hunter` : `+${g.n} Pkt`}</span>`;
+    if (g.kind === 'bonus') return `<span class="hchip gold">${esc(P[g.t])} ${ICON.heart} Zusatzleben</span>`;
     return `<span class="hchip bad">${esc(P[g.t])} ${g.out ? 'raus' : `−${g.n}`}</span>`;
   }).join('');
+}
+
+// Herzen einer Kachel; wer das Zusatzleben hat, bekommt hinter den verlorenen Herzen ein goldenes
+function hunterHearts(max, lives, hasBonus) {
+  const heart = (cls) => ICON.heart.replace('<svg', `<svg class="${cls}"`);
+  if (!hasBonus) return `<div class="hearts">${Array.from({ length: max }, (_, k) => heart(k < lives ? '' : 'lost')).join('')}</div>`;
+  const all = Array.from({ length: max }, () => heart('lost')).join('') + heart(lives > 0 ? 'bonus' : 'bonus lost');
+  return `<div class="hearts${max >= 5 ? ' tight' : ''}">${all}</div>`; // 6 Herzen: etwas kleiner, damit sie in die Kachel passen
 }
 
 function renderHunter(flashRow, flashKind) {
@@ -773,14 +783,15 @@ function renderHunter(flashRow, flashKind) {
         const out = st.lives[i] === 0;
         const hunter = st.pts[i] === 3 && !out;
         const locked = !st.targets[i];
+        const hasBonus = st.bonus === i;
         const tag = out ? '<em class="htag dim">RAUS</em>' : hunter ? '<em class="htag">HUNTER</em>' : (locked && i !== me ? ICON.lock : '');
         return `<button class="htile ${i === me ? 'active' : ''} ${hunter ? 'hunter' : ''} ${out ? 'out' : ''} ${locked ? 'locked' : ''}" data-t="${i}"
-            aria-disabled="${locked}" aria-label="${esc(name)}, Zahl ${cfg.numbers[i]}, ${st.pts[i]} Punkte, ${st.lives[i]} Leben">
+            aria-disabled="${locked}" aria-label="${esc(name)}, Zahl ${cfg.numbers[i]}, ${st.pts[i]} Punkte, ${hasBonus ? (out ? '0 Leben' : 'Zusatzleben') : `${st.lives[i]} Leben`}">
           <div class="htop"><span class="hn">${esc(name)}</span>${tag}</div>
           <div class="hbig num">${cfg.numbers[i]}</div>
           <div class="hfoot">
             <div class="pips">${[0, 1, 2].map((k) => `<i class="${k < st.pts[i] ? 'on' : ''}"></i>`).join('')}</div>
-            <div class="hearts">${Array.from({ length: cfg.lives }, (_, k) => ICON.heart.replace('<svg', `<svg class="${k < st.lives[i] ? '' : 'lost'}"`)).join('')}</div>
+            ${hunterHearts(cfg.lives, st.lives[i], hasBonus)}
           </div>
         </button>`;
       }).join('')}
@@ -817,8 +828,9 @@ function hunterTap(t) {
   const st = compute(game);
   const L = st.last;
   if (L.kind === 'attack' && L.out) toast(`${P[t]} ist raus!`, 'bad');
+  else if (L.bonus) toast(`Zusatzleben für ${P[t]}!`, 'gold');
   else if (L.kind === 'build' && L.hunter) toast(`${P[t]} ist Hunter!`, 'good');
-  renderHunter(t, L.kind === 'attack' ? 'bad' : 'good');
+  renderHunter(t, L.bonus ? 'gold' : L.kind === 'attack' ? 'bad' : 'good');
   if (st.done) {
     toast(`${P[st.standings[0]]} gewinnt!`, 'good');
     setTimeout(showResult, 1200);

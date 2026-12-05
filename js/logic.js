@@ -104,7 +104,8 @@ export function computeHunter(cfg, events) {
   const lives = cfg.players.map(() => cfg.lives);
   const out = [];
   let active = 0, done = false, last = null;
-  let turn = []; // Treffer der laufenden Runde: { t, kind, hunter?, out? }
+  let turn = []; // Treffer der laufenden Runde: { t, kind, hunter?, out?, bonus? }
+  let bonus = null; // wer das Zusatzleben bekommen hat (es gibt nur eins pro Spiel)
 
   const alive = (i) => lives[i] > 0;
   const aliveCount = () => lives.filter((l) => l > 0).length;
@@ -145,17 +146,20 @@ export function computeHunter(cfg, events) {
       last = { p, t, kind: 'attack', fromPts: 1, fromLives: 0, out: false };
     } else {
       lives[t] -= 1;
+      // Wer als Erster sein letztes Leben verliert, bekommt das Zusatzleben statt rauszufliegen
+      const gotBonus = lives[t] === 0 && bonus === null;
+      if (gotBonus) { bonus = t; lives[t] = 1; }
       if (lives[t] === 0) out.push(t);
-      last = { p, t, kind: 'attack', fromPts: 0, fromLives: 1, out: lives[t] === 0 };
+      last = { p, t, kind: 'attack', fromPts: 0, fromLives: 1, out: lives[t] === 0, bonus: gotBonus };
     }
-    turn.push({ t, kind: last.kind, hunter: !!last.hunter, out: !!last.out });
+    turn.push({ t, kind: last.kind, hunter: !!last.hunter, out: !!last.out, bonus: !!last.bonus });
     if (aliveCount() <= 1) done = true;
   }
 
   const winners = cfg.players.map((_, i) => i).filter(alive);
   const standings = [...winners, ...[...out].reverse()];
   const targets = cfg.players.map((_, t) => !done && canHit(active, t));
-  return { pts, lives, out, active, next: nextAlive(active), turn, targets, done, last, standings };
+  return { pts, lives, out, bonus, active, next: nextAlive(active), turn, targets, done, last, standings };
 }
 
 /* -------------------------------------------------------------- Cricket */

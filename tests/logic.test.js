@@ -158,7 +158,8 @@ test('Hunter: fremde Zahl ohne Hunter-Status ist gesperrt, Weiter wechselt den S
 test('Hunter: ganze Runde – Triple aufbauen, Doppel und Triple auf zwei Gegner', () => {
   const r = computeHunter(hunter(3), [...hit(0, 3), ...hit(1, 2), ...hit(2, 3)]);
   assert.deepEqual(r.pts, [3, 0, 0]);
-  assert.deepEqual(r.lives, [3, 1, 0]);
+  assert.deepEqual(r.lives, [3, 1, 1], 'C verliert alle Leben und bekommt das Zusatzleben');
+  assert.equal(r.bonus, 2);
   assert.equal(r.active, 0, 'Runde endet erst mit Weiter');
   assert.equal(r.turn.length, 8);
   assert.equal(r.done, false);
@@ -188,7 +189,7 @@ test('Hunter: kein Eigentor – eigene Zahl als Hunter bewirkt nichts', () => {
 });
 
 test('Hunter: Angriff bis zum Ausscheiden beendet das Spiel', () => {
-  const r = computeHunter(hunter(2), [...hit(0, 3), ...hit(1, 3)]);
+  const r = computeHunter(hunter(2), [...hit(0, 3), ...hit(1, 4)]); // 3 Leben + Zusatzleben
   assert.equal(r.lives[1], 0);
   assert.equal(r.done, true);
   assert.deepEqual(r.standings, [0, 1]);
@@ -196,11 +197,11 @@ test('Hunter: Angriff bis zum Ausscheiden beendet das Spiel', () => {
 });
 
 test('Hunter: Ausgeschiedene sind gesperrt und werden übersprungen', () => {
-  const r = computeHunter(hunter(3), [...hit(0, 3), ...hit(2, 3), ...hit(2)]);
+  const r = computeHunter(hunter(3), [...hit(0, 3), ...hit(2, 4), ...hit(2)]);
   assert.deepEqual(r.lives, [3, 3, 0]);
   assert.equal(r.last.kind, 'none');
   assert.equal(r.targets[2], false);
-  const r2 = computeHunter(hunter(3), [...hit(0, 3), ...hit(2, 3), next, next]);
+  const r2 = computeHunter(hunter(3), [...hit(0, 3), ...hit(2, 4), next, next]);
   assert.equal(r2.active, 0, 'C wird übersprungen');
   assert.equal(r2.done, false);
 });
@@ -218,6 +219,48 @@ test('Hunter: Rückgängig über die Rundengrenze stellt die Runde wieder her', 
   assert.equal(r.active, 0);
   assert.equal(r.turn.length, 5);
   assert.deepEqual(r.lives, [3, 1]);
+});
+
+test('Hunter: Zusatzleben für den Ersten, der alle Leben verliert', () => {
+  const ev = [...hit(0, 3), ...hit(1, 3)];
+  const r = computeHunter(hunter(3), ev);
+  assert.deepEqual(r.lives, [3, 1, 3]);
+  assert.equal(r.bonus, 1);
+  assert.equal(r.last.bonus, true);
+  assert.equal(r.last.out, false);
+  assert.deepEqual(r.out, []);
+  assert.equal(r.turn[r.turn.length - 1].bonus, true);
+  assert.equal(r.done, false);
+  // Variante A: ein weiterer Treffer in derselben Runde nimmt das Zusatzleben wieder
+  const r2 = computeHunter(hunter(3), [...ev, ...hit(1)]);
+  assert.deepEqual(r2.lives, [3, 0, 3]);
+  assert.equal(r2.last.out, true);
+  assert.deepEqual(r2.out, [1]);
+  // Es gibt nur eins: der Nächste fliegt direkt raus
+  const r3 = computeHunter(hunter(3), [...ev, next, next, next, ...hit(2, 3)]);
+  assert.deepEqual(r3.lives, [3, 1, 0]);
+  assert.equal(r3.bonus, 1);
+  assert.equal(r3.last.bonus, false);
+  assert.deepEqual(r3.out, [2]);
+});
+
+test('Hunter: Zusatzleben auch bei 1 Leben und im Spiel zu zweit', () => {
+  const r = computeHunter(hunter(2, 1), [...hit(0, 3), ...hit(1)]);
+  assert.deepEqual(r.lives, [1, 1]);
+  assert.equal(r.bonus, 1);
+  assert.equal(r.done, false, 'Spiel geht weiter');
+  const r2 = computeHunter(hunter(2, 1), [...hit(0, 3), ...hit(1, 2)]);
+  assert.equal(r2.done, true);
+  assert.deepEqual(r2.standings, [0, 1]);
+});
+
+test('Hunter: mit Zusatzleben muss man sich neu zum Hunter aufbauen', () => {
+  // B wird Hunter, verliert die 3 Punkte und alle Leben, bekommt das Zusatzleben ohne Punkte
+  const ev = [next, ...hit(1, 3), next, ...hit(0, 3), next, next, ...hit(1, 6)];
+  const r = computeHunter(hunter(2), ev);
+  assert.deepEqual(r.pts, [3, 0]);
+  assert.deepEqual(r.lives, [3, 1]);
+  assert.equal(r.bonus, 1);
 });
 
 const tap = (p) => ({ p });
@@ -273,8 +316,8 @@ test('Revanche: Rangliste von hinten, der Letzte beginnt', () => {
   // X01 mit Legs: A gewinnt 2:1
   const legs = [s(180), s(0), s(121), s(180), s(0), s(121), s(180), s(0), s(121)];
   assert.deepEqual(rematchPlayers({ cfg: x01(['A', 'B'], { legsToWin: 2 }), events: legs }), ['B', 'A']);
-  // Hunter: P2 fliegt zuerst raus, dann P1
-  const h = [...hit(0, 3), ...hit(2, 3), ...hit(1, 3)];
+  // Hunter: P2 fliegt zuerst raus (nach dem Zusatzleben), dann P1
+  const h = [...hit(0, 3), ...hit(2, 4), next, next, next, ...hit(1, 3)];
   assert.deepEqual(rematchPlayers({ cfg: hunter(3), events: h }), ['P2', 'P1', 'P0']);
   // Cricket: B gewinnt → A beginnt
   const c = [];

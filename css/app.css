@@ -16,6 +16,8 @@
   --red-soft: rgba(255, 77, 94, .18);
   --green: #3ddc84;
   --green-soft: rgba(61, 220, 132, .18);
+  --gold: #ffc53d;
+  --gold-soft: rgba(255, 197, 61, .18);
   --radius: calc(16 * var(--u));
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -469,6 +471,8 @@ svg { display: block; }
 }
 .hchip.good { background: var(--accent-soft); color: var(--accent); }
 .hchip.bad { background: var(--red-soft); color: var(--red); }
+.hchip.gold { background: var(--gold-soft); color: var(--gold); }
+.hchip svg { display: inline-block; width: calc(13 * var(--u)); height: calc(13 * var(--u)); vertical-align: calc(-1 * var(--u)); }
 
 .hgrid {
   flex: 1; min-height: 0;
@@ -515,6 +519,10 @@ svg { display: block; }
 .hearts { display: flex; gap: 2px; color: var(--red); }
 .hearts svg { width: calc(14 * var(--u)); height: calc(14 * var(--u)); }
 .hearts svg.lost { color: var(--surface-3); }
+.hearts svg.bonus { color: var(--gold); margin-left: calc(3 * var(--u)); }
+.hearts svg.bonus.lost { color: var(--surface-3); }
+.hgrid:not(.one) .hearts.tight { gap: 1px; }
+.hgrid:not(.one) .hearts.tight svg { width: calc(12 * var(--u)); height: calc(12 * var(--u)); }
 .hgrid.one .pips i { width: calc(20 * var(--u)); height: calc(7 * var(--u)); }
 .hgrid.one .hearts svg { width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
 
@@ -663,11 +671,14 @@ svg { display: block; }
 .toast.bad { background: var(--red); color: #fff; }
 .toast.good { background: var(--green); color: #06210f; }
 .toast.accent { background: var(--accent); color: var(--accent-ink); }
+.toast.gold { background: var(--gold); color: #2b1d00; }
 
 .flash-bad { animation: flash-bad .6s ease-out; }
 .flash-good { animation: flash-good .7s ease-out; }
+.flash-gold { animation: flash-gold 1s ease-out; }
 @keyframes flash-bad { 0%, 30% { background-color: var(--red-soft); border-color: var(--red); } }
 @keyframes flash-good { 0%, 30% { background-color: var(--green-soft); border-color: var(--green); } }
+@keyframes flash-gold { 0%, 40% { background-color: var(--gold-soft); border-color: var(--gold); } }
 
 /* ---------- Easteregg (60 bei X01) ---------- */
 
