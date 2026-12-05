@@ -1,10 +1,13 @@
-import { compute, CRICKET_ROWS, MAX_HUNTER_HITS } from './logic.js';
+import { compute, isBust, CRICKET_ROWS, MAX_HUNTER_HITS } from './logic.js';
 import { checkoutFor, isPossibleVisit } from './checkout.js';
 
 /* =================================================================== Basis */
 
 const app = document.getElementById('app');
-const LS = { names: 'dartboard.names', game: 'dartboard.game', setup: 'dartboard.setup', seeded: 'dartboard.seeded' };
+const LS = {
+  names: 'dartboard.names', game: 'dartboard.game', setup: 'dartboard.setup',
+  seeded: 'dartboard.seeded', migrated: 'dartboard.migrated',
+};
 
 const store = {
   get(k, def) {
@@ -55,6 +58,10 @@ const kindOf = (cfg) => (cfg.type === 'x01' ? String(cfg.start) : cfg.type);
 
 // iOS braucht einen Touch-Listener, damit :active sofort greift
 document.addEventListener('touchstart', () => {}, { passive: true });
+
+// Nach FERTIG, BUST und Weiter kurz sperren: ein versehentlicher Doppeltipp
+// würde sonst gleich auch den nächsten Spieler abschließen.
+const TAP_LOCK_MS = 500;
 
 /* ---------------------------------------------------------- Toast, Dialog */
 
@@ -222,13 +229,31 @@ function savedNames() { return store.get(LS.names, []); }
 
 // Beispielnamen für alle: werden einmalig in die gespeicherten Namen übernommen,
 // danach wie eigene Namen behandelt (über "Bearbeiten" löschbar, bleiben gelöscht).
-const DEFAULT_NAMES = ['Uli', 'Simon', 'Peda', 'Felix', 'Chris', 'Bini', 'Flo'];
+const DEFAULT_NAMES = ['Uli', 'Simon', 'Peter', 'Felix', 'Chris', 'Bini', 'Flo'];
 function seedNames() {
   if (store.get(LS.seeded, false)) return;
   const have = savedNames();
   const add = DEFAULT_NAMES.filter((n) => !have.some((h) => h.toLowerCase() === n.toLowerCase()));
   store.set(LS.names, [...have, ...add].slice(0, 40));
   store.set(LS.seeded, true);
+}
+
+// Einmalige Anpassungen gespeicherter Daten auf Handys mit älterer Version
+function migrate() {
+  if (store.get(LS.migrated, 0) >= 1) return;
+  // 1: Beispielname „Peda“ heißt jetzt „Peter“ (gespeicherte Namen und letzte Spielerrunden)
+  const rename = (n) => (n === 'Peda' ? 'Peter' : n);
+  const unique = (list, key = (x) => x) => list.filter((x, i) => list.findIndex((y) => key(y).toLowerCase() === key(x).toLowerCase()) === i);
+  store.set(LS.names, unique(savedNames().map(rename)));
+  const last = store.get(LS.setup, null);
+  if (last) {
+    for (const k of Object.keys(last)) {
+      if (!Array.isArray(last[k]?.players)) continue;
+      last[k].players = unique(last[k].players.map((p) => ({ ...p, name: rename(p.name) })), (p) => p.name);
+    }
+    store.set(LS.setup, last);
+  }
+  store.set(LS.migrated, 1);
 }
 
 function showSetup(kind, players) {
@@ -478,15 +503,23 @@ function showAssign(players, lives) {
 
 /* ===================================================================== X01 */
 
-let x01 = null; // UI-Zustand: { input, page }
+let x01 = null; // UI-Zustand: { input, lockUntil }
 
 function renderX01() {
   const { cfg } = game;
   const n = cfg.players.length;
   const pages = Math.ceil(n / 2);
-  x01 = { input: '' };
+  x01 = { input: '', lockUntil: 0 };
+
+  // Ab 3 Spielern: Übersicht aller Reste oben (zeigt auch, welche Seite gerade zu sehen ist)
+  const board = n > 2 ? `<div class="board" id="board">
+      ${cfg.players.map((name, i) => `<button class="mini" data-p="${i}">
+        <span class="mini-name">${esc(name)}</span><span class="mini-rest num">${cfg.start}</span>
+      </button>`).join('')}
+    </div>` : '';
 
   app.innerHTML = `<div class="screen x01">
+    ${board}
     <div class="pages" id="pages">
       ${Array.from({ length: pages }, (_, pg) => `<section class="page">
         ${cfg.players.slice(pg * 2, pg * 2 + 2).map((name, k) => {
@@ -495,18 +528,22 @@ function renderX01() {
             <div class="card-top">
               <span class="legs">${cfg.legsToWin > 1 ? `Legs <b class="num" data-f="legs">0</b>` : ''}</span>
               <span class="name">${esc(name)}</span>
-              <span class="avg num" data-f="avg">Ø 0.0</span>
+              <span></span>
             </div>
             <div class="card-mid">
               <div class="rest num" data-f="rest">${cfg.start}</div>
               <div class="finish" data-f="finish"></div>
             </div>
-            <div class="bar"><i data-f="bar" style="width:100%"></i></div>
+            <div class="card-foot">
+              <span class="last" data-f="last"></span>
+              <div class="bar"><i data-f="bar" style="width:100%"></i></div>
+              <span class="avg num" data-f="avg">Ø 0.0</span>
+            </div>
           </div>`;
         }).join('')}
       </section>`).join('')}
     </div>
-    <div class="dots" id="dots">${pages > 1 ? Array.from({ length: pages }, () => '<i></i>').join('') : ''}</div>
+    ${cfg.legsToWin > 1 ? '<div class="leginfo" id="leginfo"></div>' : ''}
     <div class="pad">
       <div class="entry">
         <span class="entry-who" id="who"></span>
@@ -526,13 +563,18 @@ function renderX01() {
   </div>`;
 
   const pagesEl = document.getElementById('pages');
-  pagesEl.addEventListener('scroll', () => updateDots(), { passive: true });
+  pagesEl.addEventListener('scroll', () => markPage(currentPage()), { passive: true });
   app.querySelector('.keys').addEventListener('click', (e) => {
     const b = e.target.closest('.key');
     if (b && !b.disabled) x01Key(b.dataset.k);
   });
+  // Tipp in der Übersicht blättert zur Seite dieses Spielers
+  document.getElementById('board')?.addEventListener('click', (e) => {
+    const m = e.target.closest('.mini');
+    if (m) scrollToPage(Math.floor(+m.dataset.p / 2));
+  });
 
-  updateX01(false);
+  updateX01();
   scrollToActive(false);
 }
 
@@ -543,23 +585,28 @@ function currentPage() {
   return el ? Math.round(el.scrollLeft / Math.max(1, el.clientWidth)) : 0;
 }
 
-function scrollToActive(smooth = true) {
+function scrollToPage(pg, smooth = true) {
   const el = document.getElementById('pages');
   if (!el) return;
-  const pg = activePage(compute(game));
   el.scrollTo({ left: pg * el.clientWidth, behavior: smooth ? 'smooth' : 'auto' });
-  updateDots(pg);
+  markPage(pg);
 }
 
-function updateDots(force) {
-  const dots = document.querySelectorAll('#dots i');
-  if (!dots.length) return;
-  const cur = force ?? currentPage();
-  const act = activePage(compute(game));
-  dots.forEach((d, i) => {
-    d.classList.toggle('on', i === cur);
-    d.classList.toggle('turn', i === act);
+function scrollToActive(smooth = true) {
+  scrollToPage(activePage(compute(game)), smooth);
+}
+
+// Übersicht: Spieler der gerade sichtbaren Seite hervorheben
+function markPage(pg) {
+  document.querySelectorAll('#board .mini').forEach((m) => {
+    m.classList.toggle('onpage', Math.floor(+m.dataset.p / 2) === pg);
   });
+}
+
+function lastVisitHtml(lv) {
+  if (!lv) return 'Zuletzt <b>–</b>';
+  if (lv.bust) return `Zuletzt <b class="bad">${lv.v != null ? `${lv.v} ` : ''}Bust</b>`;
+  return `Zuletzt <b>${lv.v}</b>`;
 }
 
 function updateX01() {
@@ -576,13 +623,24 @@ function updateX01() {
     restEl.textContent = isDone ? `${finishedPlace + 1}. Platz` : st.rests[i];
     restEl.classList.toggle('small', isDone);
     f('avg').textContent = `Ø ${st.avg(i).toFixed(1)}`;
+    f('last').innerHTML = lastVisitHtml(st.lastVisits[i]);
     if (cfg.legsToWin > 1) f('legs').textContent = st.stats[i].legs;
     f('bar').style.width = `${(st.rests[i] / cfg.start) * 100}%`;
     const co = isDone ? null : checkoutFor(st.rests[i]);
     f('finish').innerHTML = co ? co.map((d) => `<span>${d}</span>`).join('') : '';
+    card.classList.toggle('has-finish', !!co);
+
+    const mini = app.querySelector(`#board .mini[data-p="${i}"]`);
+    if (mini) {
+      mini.querySelector('.mini-rest').textContent = isDone ? `${finishedPlace + 1}.` : st.rests[i];
+      mini.classList.toggle('active', i === st.active && !st.done);
+      mini.classList.toggle('done', isDone);
+    }
   });
+  const leginfo = document.getElementById('leginfo');
+  if (leginfo) leginfo.innerHTML = `Leg ${st.leg + 1} · <b>${esc(cfg.players[st.starter])}</b> beginnt`;
   updateEntry(st);
-  updateDots();
+  markPage(currentPage());
 }
 
 function updateEntry(st = compute(game)) {
@@ -603,7 +661,7 @@ function updateEntry(st = compute(game)) {
   info.className = 'entry-info';
   if (!possible) info.textContent = 'unmöglich';
   else if (raw === '') info.textContent = `Rest ${rest}`;
-  else if (v > rest || rest - v === 1) { info.textContent = 'BUST'; info.classList.add('bust'); }
+  else if (isBust(rest, v)) { info.textContent = 'BUST'; info.classList.add('bust'); }
   else if (v === rest) { info.textContent = 'Check!'; info.classList.add('out'); }
   else info.textContent = `Rest ${rest - v}`;
 }
@@ -622,6 +680,7 @@ function x01Key(k) {
     return;
   }
   if (k === 'menu') { openMenu(); return; }
+  if ((k === 'bust' || k === 'ok') && Date.now() < x01.lockUntil) return;
   if (k === 'bust') { x01Submit({ t: 'bust' }); return; }
   if (k === 'ok') {
     const v = x01.input === '' ? 0 : +x01.input;
@@ -632,6 +691,7 @@ function x01Key(k) {
 
 function x01Submit(ev) {
   if (!pushEvent(ev)) return;
+  x01.lockUntil = Date.now() + TAP_LOCK_MS;
   x01.input = '';
   const st = compute(game);
   const last = st.last;
@@ -765,8 +825,11 @@ function hunterTap(t) {
   }
 }
 
+let hunterLockUntil = 0;
 function hunterNext() {
+  if (Date.now() < hunterLockUntil) return;
   if (!pushEvent({ t: 'next' })) return;
+  hunterLockUntil = Date.now() + TAP_LOCK_MS;
   renderHunter();
 }
 
@@ -840,30 +903,39 @@ function showResult() {
   const winner = P[st.standings[0]];
   const kind = kindOf(cfg);
 
-  const meta = (i) => {
-    if (cfg.type === 'x01') {
-      return cfg.legsToWin > 1 ? `${st.stats[i].legs} Legs` : (st.finished.includes(i) ? 'ausgecheckt' : `Rest ${st.rests[i]}`);
-    }
-    if (cfg.type === 'cricket') return `${st.points[i]} Punkte`;
-    return st.lives[i] > 0 ? `${st.lives[i]} ♥ übrig` : 'raus';
-  };
-
-  let statsTable = '';
+  let body = '';
   if (cfg.type === 'x01') {
-    statsTable = `<div class="section-label" style="margin-top:calc(22 * var(--u))"><span>Statistik</span></div>
-      <table class="stats num">
-        <tr><th>Spieler</th><th>Ø</th><th>Max</th><th>100+</th><th>140+</th><th>180</th></tr>
-        ${st.standings.map((i) => `<tr><td>${esc(P[i])}</td><td>${st.avg(i).toFixed(1)}</td><td>${st.stats[i].high}</td><td>${st.stats[i].c100}</td><td>${st.stats[i].c140}</td><td>${st.stats[i].c180}</td></tr>`).join('')}
-      </table>`;
+    // Rangliste und Statistik in einer Tabelle, damit auch 6 Spieler ohne Scrollen passen
+    const sub = (i) => {
+      if (cfg.legsToWin > 1) return `${st.stats[i].legs} ${st.stats[i].legs === 1 ? 'Leg' : 'Legs'}`;
+      return st.finished.includes(i) ? '' : `Rest ${st.rests[i]}`;
+    };
+    body = `<table class="stats num">
+      <tr><th></th><th>Spieler</th><th>Ø</th><th>Max</th><th>100+</th><th>140+</th><th>180</th></tr>
+      ${st.standings.map((i, k) => {
+        const s = st.stats[i];
+        const sb = sub(i);
+        return `<tr class="${k === 0 ? 'first' : ''}">
+          <td><span class="place">${k + 1}</span></td>
+          <td class="who"><div class="rname">${esc(P[i])}</div>${sb ? `<small>${esc(sb)}</small>` : ''}</td>
+          <td>${st.avg(i).toFixed(1)}</td><td>${s.high}</td><td>${s.c100}</td><td>${s.c140}</td><td>${s.c180}</td>
+        </tr>`;
+      }).join('')}
+    </table>`;
+  } else if (P.length > 1) {
+    const meta = (i) => {
+      if (cfg.type === 'cricket') return `${st.points[i]} Punkte`;
+      return st.lives[i] > 0 ? `${st.lives[i]} ♥ übrig` : 'raus';
+    };
+    body = `<ol class="ranking">${st.standings.map((i, k) => `<li>
+      <span class="place num">${k + 1}</span><span class="rname">${esc(P[i])}</span><span class="rmeta num">${esc(meta(i))}</span>
+    </li>`).join('')}</ol>`;
   }
 
   app.innerHTML = `<div class="screen result">
     <div class="result-body">
       <div class="winner">${ICON.trophy}<h1>${esc(winner)} gewinnt!</h1><p>${esc(GAMES[kind].title)}${cfg.type === 'x01' && cfg.legsToWin > 1 ? ` · First to ${cfg.legsToWin}` : ''}</p></div>
-      ${P.length > 1 ? `<ol class="ranking">${st.standings.map((i, k) => `<li>
-        <span class="place num">${k + 1}</span><span class="rname">${esc(P[i])}</span><span class="rmeta num">${esc(meta(i))}</span>
-      </li>`).join('')}</ol>` : ''}
-      ${statsTable}
+      ${body}
     </div>
     <div class="result-foot">
       <div class="row">
@@ -887,6 +959,7 @@ function showResult() {
 /* =================================================================== Start */
 
 function boot() {
+  migrate();
   seedNames();
   const saved = store.get(LS.game, null);
   showHome();

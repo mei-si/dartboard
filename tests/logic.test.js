@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkoutFor, dartValue, isPossibleVisit } from '../js/checkout.js';
-import { computeX01, computeHunter, computeCricket } from '../js/logic.js';
+import { computeX01, computeHunter, computeCricket, isBust } from '../js/logic.js';
 
 const isDouble = (d) => d === 'Bull' || d[0] === 'D';
 const validDart = (d) => {
@@ -62,6 +62,39 @@ test('X01: Bust bei Überwerfen und Rest 1', () => {
   assert.equal(r.rests[0], 21);
   assert.equal(r.stats[0].visits, 3);
   assert.equal(r.stats[0].points, 280);
+});
+
+test('X01: Checkout nur, wenn der Rest auscheckbar ist', () => {
+  assert.equal(isBust(40, 40), false);
+  assert.equal(isBust(170, 170), false);
+  assert.equal(isBust(180, 180), true, 'über 170 geht mit Double Out nicht');
+  for (const b of [159, 162, 163, 165, 166, 168, 169]) assert.equal(isBust(b, b), true, `Bogey ${b}`);
+  assert.equal(isBust(50, 49), true, 'Rest 1');
+  assert.equal(isBust(50, 60), true, 'überworfen');
+
+  let r = computeX01(x01(['A']), [s(121), s(180)]); // Rest 180, dann 180
+  assert.equal(r.done, false);
+  assert.equal(r.rests[0], 180);
+  assert.equal(r.last.bust, true);
+  r = computeX01(x01(['A']), [s(142), s(159)]); // Rest 159, dann 159
+  assert.equal(r.done, false);
+  assert.equal(r.last.bust, true);
+  r = computeX01(x01(['A']), [s(131), s(170)]); // Rest 170, dann 170
+  assert.equal(r.done, true);
+});
+
+test('X01: letzte Aufnahme je Spieler, neues Leg beginnt leer', () => {
+  const cfg = x01(['A', 'B'], { legsToWin: 2 });
+  let r = computeX01(cfg, []);
+  assert.deepEqual(r.lastVisits, [null, null]);
+  r = computeX01(cfg, [s(60), { t: 'bust' }, s(100), s(45)]);
+  assert.deepEqual(r.lastVisits, [{ v: 100, bust: false }, { v: 45, bust: false }]);
+  r = computeX01(cfg, [s(60), { t: 'bust' }]);
+  assert.deepEqual(r.lastVisits[1], { v: null, bust: true }, 'BUST-Taste');
+  r = computeX01(cfg, [s(180), s(0), s(150)]); // A: Rest 121, B: 0, A wirft 150 → Bust
+  assert.deepEqual(r.lastVisits[0], { v: 150, bust: true }, 'überworfen');
+  r = computeX01(cfg, [s(180), s(0), s(121)]); // A gewinnt Leg 1
+  assert.deepEqual(r.lastVisits, [null, null]);
 });
 
 test('X01: um die Plätze spielen, ausgecheckte werden übersprungen', () => {

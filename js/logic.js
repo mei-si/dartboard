@@ -2,9 +2,17 @@
 // Der Spielstand wird immer komplett aus den Eingaben neu berechnet,
 // dadurch sind Rückgängig und Speichern trivial.
 
-import { isPossibleVisit } from './checkout.js';
+import { checkoutFor } from './checkout.js';
 
 /* ------------------------------------------------------------------ X01 */
+
+/**
+ * Bust bei Double Out: überworfen, Rest 1 bliebe, oder genau den Rest getroffen,
+ * obwohl der Rest gar nicht auscheckbar ist (über 170 oder Bogey-Zahl wie 159).
+ */
+export function isBust(rest, v) {
+  return v > rest || rest - v === 1 || (v === rest && !checkoutFor(rest));
+}
 
 export function computeX01(cfg, events) {
   const n = cfg.players.length;
@@ -14,12 +22,14 @@ export function computeX01(cfg, events) {
   }));
 
   let leg = 0, starter = 0, rests = [], finished = [], active = 0;
+  let lastVisits = []; // letzte Aufnahme je Spieler im laufenden Leg: { v, bust } oder null
   let done = false, last = null;
 
   const startLeg = () => {
     starter = leg % n;
     rests = cfg.players.map(() => cfg.start);
     finished = [];
+    lastVisits = cfg.players.map(() => null);
     active = starter;
   };
   const nextActive = (p) => {
@@ -37,9 +47,10 @@ export function computeX01(cfg, events) {
     const p = active;
     const rest = rests[p];
     const v = ev.t === 'bust' ? 0 : ev.v;
-    const bust = ev.t === 'bust' || v > rest || rest - v === 1;
+    const bust = ev.t === 'bust' || isBust(rest, v);
     const st = stats[p];
     st.visits++;
+    lastVisits[p] = { v: ev.t === 'bust' ? null : v, bust };
     last = { p, v, bust, checkout: false, legWon: false, rest: bust ? rest : rest - v };
 
     if (bust) {
@@ -80,11 +91,7 @@ export function computeX01(cfg, events) {
     standings = [...finished, ...rest];
   }
 
-  return { rests, active, finished, leg, starter, stats, avg, done, standings, last };
-}
-
-export function validVisit(v) {
-  return isPossibleVisit(v);
+  return { rests, active, finished, leg, starter, stats, avg, done, standings, last, lastVisits };
 }
 
 /* --------------------------------------------------------------- Hunter */

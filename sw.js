@@ -1,6 +1,6 @@
 // Offline-Cache. Bei jeder Änderung an der App VERSION hochzählen,
 // dann holen sich alle Handys die neue Version beim nächsten Öffnen mit Internet.
-const VERSION = 'v6';
+const VERSION = 'v7';
 const CACHE = `dartboard-${VERSION}`;
 const FILES = [
   './',
