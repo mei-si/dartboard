@@ -811,7 +811,7 @@ function showResult() {
 
   let statsTable = '';
   if (cfg.type === 'x01') {
-    statsTable = `<div class="section-label" style="margin-top:22px"><span>Statistik</span></div>
+    statsTable = `<div class="section-label" style="margin-top:calc(22 * var(--u))"><span>Statistik</span></div>
       <table class="stats num">
         <tr><th>Spieler</th><th>Ø</th><th>Max</th><th>100+</th><th>140+</th><th>180</th></tr>
         ${st.standings.map((i) => `<tr><td>${esc(P[i])}</td><td>${st.avg(i).toFixed(1)}</td><td>${st.stats[i].high}</td><td>${st.stats[i].c100}</td><td>${st.stats[i].c140}</td><td>${st.stats[i].c180}</td></tr>`).join('')}
