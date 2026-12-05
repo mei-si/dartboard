@@ -115,6 +115,7 @@ document.addEventListener('visibilitychange', () => {
 /* ==================================================================== Spiel */
 
 let game = null; // { cfg, events }
+let updatePending = false; // neue Version bereit, wird beim nächsten Startbildschirm geladen
 
 function saveGame() { if (game) store.set(LS.game, game); }
 function clearGame() { game = null; store.del(LS.game); }
@@ -170,6 +171,7 @@ function openMenu() {
 /* --------------------------------------------------------------- Startseite */
 
 function showHome() {
+  if (updatePending) { location.reload(); return; }
   keepAwake(false);
   app.innerHTML = `<div class="screen home">
     <header class="brand">${ICON.board.replace('<svg', '<svg style="color:var(--accent)"')}
@@ -183,9 +185,20 @@ function showHome() {
           <span class="tile-sub">${g.sub}</span>
         </button>`).join('')}
     </div>
-    <div class="home-foot">Daten bleiben nur auf diesem Handy</div>
+    <div class="home-foot">Daten bleiben nur auf diesem Handy<span data-version></span></div>
   </div>`;
   app.querySelectorAll('.tile').forEach((t) => t.addEventListener('click', () => showSetup(t.dataset.kind)));
+  showVersion();
+}
+
+// Version aus dem Offline-Cache anzeigen (dartboard-v5 → „Version 5“), damit man sieht, was läuft
+function showVersion() {
+  if (!('caches' in window)) return;
+  caches.keys().then((keys) => {
+    const k = keys.find((x) => x.startsWith('dartboard-v'));
+    const el = app.querySelector('[data-version]');
+    if (k && el) el.textContent = ` · Version ${k.slice('dartboard-v'.length)}`;
+  }).catch(() => {});
 }
 
 /* ----------------------------------------------------------- Spielerauswahl */
@@ -885,5 +898,23 @@ boot();
 // Offline-Cache nur in der echten Installation, nicht beim lokalen Entwickeln
 const isLocal = ['localhost', '127.0.0.1', ''].includes(location.hostname);
 if ('serviceWorker' in navigator && !isLocal) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  // Übernimmt eine neue Version, wird neu geladen: sofort auf Start- und Einstellungsseite,
+  // mitten im Spiel erst beim nächsten Startbildschirm (der Spielstand bleibt so oder so erhalten).
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    if (game) { updatePending = true; return; }
+    reloading = true;
+    location.reload();
+  });
+  window.addEventListener('load', async () => {
+    try {
+      const reg = await navigator.serviceWorker.register('sw.js');
+      // iOS lädt eine Home-Bildschirm-App beim Zurückkehren oft nicht neu: dann selbst nach Updates schauen
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') reg.update().catch(() => {});
+      });
+    } catch { /* offline oder nicht unterstützt */ }
+  });
 }

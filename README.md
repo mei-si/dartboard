@@ -19,9 +19,10 @@ Läuft im Vollbild vom Home-Bildschirm und offline. Ohne Konto, die Daten bleibe
 
 ## Updates
 
-Nach jeder Änderung in `sw.js` die Zeile `const VERSION = 'v1'` hochzählen (`v2`, `v3`, …).
+Nach jeder Änderung in `sw.js` die Zeile `const VERSION = 'v5'` hochzählen (`v6`, `v7`, …).
 Sonst bleibt auf den Handys die alte Version im Offline-Cache.
-Die Handys holen sich die neue Version beim nächsten Öffnen mit Internet.
+Die Handys holen sich die neue Version beim Öffnen mit Internet und laden sich dann von selbst neu
+(mitten im Spiel erst beim nächsten Startbildschirm). Welche Version läuft, steht unten auf der Startseite.
 Gespeicherte Namen und ein laufendes Spiel bleiben dabei erhalten.
 
 ## Entwicklung

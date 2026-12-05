@@ -1,6 +1,6 @@
 // Offline-Cache. Bei jeder Änderung an der App VERSION hochzählen,
 // dann holen sich alle Handys die neue Version beim nächsten Öffnen mit Internet.
-const VERSION = 'v4';
+const VERSION = 'v5';
 const CACHE = `dartboard-${VERSION}`;
 const FILES = [
   './',
@@ -17,8 +17,18 @@ const FILES = [
   './icons/icon-maskable-512.png',
 ];
 
+// Dateien immer frisch vom Server holen: ?v= umgeht den CDN-Cache von GitHub Pages,
+// cache: 'reload' den Browser-Cache (beide halten Dateien sonst bis zu 10 Minuten).
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await Promise.all(FILES.map(async (f) => {
+      const res = await fetch(`${f}?v=${VERSION}`, { cache: 'reload' });
+      if (!res.ok) throw new Error(`${f}: ${res.status}`);
+      await cache.put(f, res);
+    }));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (e) => {
