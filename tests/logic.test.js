@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkoutFor, dartValue, isPossibleVisit } from '../js/checkout.js';
-import { computeX01, computeHunter, computeCricket, isBust, rematchPlayers } from '../js/logic.js';
+import { computeX01, computeHunter, computeCricket, computeBobs27, isBust, rematchPlayers } from '../js/logic.js';
 
 const isDouble = (d) => d === 'Bull' || d[0] === 'D';
 const validDart = (d) => {
@@ -331,4 +331,84 @@ test('Revanche: Rangliste von hinten, der Letzte beginnt', () => {
   assert.deepEqual(rematchPlayers({ cfg: { players: ['A', 'B'] }, events: c2 }), ['B', 'A']);
   // Solo bleibt solo
   assert.deepEqual(rematchPlayers({ cfg: x01(['A']), events: [s(180), s(121)] }), ['A']);
+});
+
+const bobs = (players) => ({ type: 'bobs27', players });
+const rounds = (...ks) => ks.map((h) => ({ h }));
+
+test("Bob's 27: perfektes Spiel ergibt 1437 Punkte", () => {
+  const r = computeBobs27(bobs(['A']), rounds(...Array(21).fill(3)));
+  assert.equal(r.score[0], 1437);
+  assert.equal(r.done, true);
+  assert.equal(r.outAt[0], null);
+  assert.deepEqual(r.stats[0], { darts: 63, hits: 63, doubles: 21, rate: 1 });
+});
+
+test("Bob's 27: Treffer zählen den Doppelwert, kein Treffer kostet ihn", () => {
+  let r = computeBobs27(bobs(['A']), rounds(0));
+  assert.equal(r.score[0], 25, 'D1 verfehlt: −2');
+  assert.equal(r.target, 2);
+  r = computeBobs27(bobs(['A']), rounds(0, 2, 1));
+  assert.equal(r.score[0], 25 + 8 + 6);
+  assert.deepEqual(r.last, { p: 0, round: 2, k: 1, delta: 6, out: false });
+  assert.deepEqual(r.hits[0], [0, 2, 1]);
+  // Bull zählt 50 pro Treffer
+  r = computeBobs27(bobs(['A']), rounds(...Array(20).fill(1), 2));
+  assert.equal(r.score[0], 27 + 420 + 100);
+  assert.equal(r.done, true);
+});
+
+test("Bob's 27: unter 0 ist das Spiel vorbei", () => {
+  // 27 − 2 − 4 − 6 − 8 = 7, D5 verfehlt: −3
+  const r = computeBobs27(bobs(['A']), rounds(0, 0, 0, 0, 0));
+  assert.equal(r.score[0], -3);
+  assert.equal(r.outAt[0], 4);
+  assert.equal(r.last.out, true);
+  assert.equal(r.done, true);
+  const r2 = computeBobs27(bobs(['A']), rounds(0, 0, 0, 0));
+  assert.equal(r2.done, false);
+});
+
+test("Bob's 27: mehrere Spieler reihum, Ausgeschiedene werden übersprungen", () => {
+  const cfg = bobs(['A', 'B', 'C']);
+  // D1–D4: A und C treffen je einmal, B nie (27 − 2 − 4 − 6 − 8 = 7); D5: A trifft
+  const ev = rounds(1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1);
+  let r = computeBobs27(cfg, ev);
+  assert.equal(r.round, 4);
+  assert.equal(r.active, 1);
+  ev.push(...rounds(0)); // B verfehlt D5 → raus
+  r = computeBobs27(cfg, ev);
+  assert.equal(r.outAt[1], 4);
+  assert.equal(r.active, 2, 'C ist dran');
+  ev.push(...rounds(1)); // C D5
+  r = computeBobs27(cfg, ev);
+  assert.equal(r.round, 5);
+  assert.equal(r.active, 0);
+  ev.push(...rounds(1)); // A D6 → B wird übersprungen
+  r = computeBobs27(cfg, ev);
+  assert.equal(r.active, 2);
+  assert.equal(r.done, false);
+});
+
+test("Bob's 27: Rangliste – durchgekommen nach Punkten, dann später raus = besser", () => {
+  const cfg = bobs(['A', 'B', 'C']);
+  // D1–D3 alle verfehlen: je 27 − 2 − 4 − 6 = 15
+  const ev = rounds(0, 0, 0, 0, 0, 0, 0, 0, 0); // D1–D3
+  ev.push(...rounds(0, 0, 1)); // D4: A 7, B 7, C 23
+  ev.push(...rounds(0, 3, 0)); // D5: A raus, B 37, C 13
+  ev.push(...rounds(0, 3)); // D6: B 37 − 12 = 25, C 13 + 36 = 49
+  let r = computeBobs27(cfg, ev);
+  assert.equal(r.outAt[0], 4);
+  assert.deepEqual(r.score, [-3, 25, 49]);
+  // Rest bis Bull: B trifft immer einmal, C verfehlt D7 und fliegt bei D8 raus
+  ev.push(...rounds(1, 0)); // D7: B 39, C 35
+  ev.push(...rounds(1, 0)); // D8: B 55, C 19
+  ev.push(...rounds(1, 0)); // D9: B 73, C 1
+  ev.push(...rounds(1, 0)); // D10: B 93, C −19 → raus
+  for (let t = 11; t <= 21; t++) ev.push(...rounds(1)); // B allein bis Bull
+  r = computeBobs27(cfg, ev);
+  assert.equal(r.done, true);
+  assert.equal(r.outAt[2], 9);
+  assert.deepEqual(r.standings, [1, 2, 0]);
+  assert.deepEqual(rematchPlayers({ cfg, events: ev }), ['A', 'C', 'B']);
 });

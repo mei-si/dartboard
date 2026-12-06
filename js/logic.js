@@ -198,12 +198,74 @@ export function computeCricket(cfg, events) {
   return { marks, points, row, done, winner, last, standings };
 }
 
+/* ------------------------------------------------------------- Bob's 27 */
+
+// Ziele der Reihe nach: D1 bis D20, dann Bull (25 → Doppel-Bull = 50)
+export const BOBS_TARGETS = [...Array.from({ length: 20 }, (_, i) => i + 1), 25];
+export const BOBS_START = 27;
+export const bobsValue = (target) => target * 2;
+
+/**
+ * Bob's 27: Start mit 27 Punkten, pro Runde 3 Darts aufs Doppel.
+ * Eingabe je Runde: { h } = Treffer 0–3. Jeder Treffer bringt den Wert des Doppels,
+ * kein Treffer kostet ihn. Unter 0 = raus (genau 0 geht weiter).
+ * Mehrere Spieler werfen reihum aufs selbe Doppel; Ausgeschiedene werden übersprungen.
+ */
+export function computeBobs27(cfg, events) {
+  const n = cfg.players.length;
+  const score = cfg.players.map(() => BOBS_START);
+  const hits = cfg.players.map(() => []); // Treffer je Runde (0–3)
+  const outAt = cfg.players.map(() => null); // Runde, in der jemand rausgeflogen ist
+  let round = 0, active = 0, done = false, last = null;
+
+  const alive = (i) => outAt[i] === null;
+  const advance = (p) => {
+    for (let q = p + 1; q < n; q++) if (alive(q)) { active = q; return; }
+    round++;
+    const first = cfg.players.findIndex((_, i) => alive(i));
+    if (round >= BOBS_TARGETS.length || first < 0) { done = true; return; }
+    active = first;
+  };
+
+  for (const ev of events) {
+    if (done) break;
+    const p = active;
+    const k = Math.max(0, Math.min(3, ev.h | 0));
+    const value = bobsValue(BOBS_TARGETS[round]);
+    const delta = k > 0 ? k * value : -value;
+    score[p] += delta;
+    hits[p].push(k);
+    const out = score[p] < 0;
+    if (out) outAt[p] = round;
+    last = { p, round, k, delta, out };
+    advance(p);
+  }
+
+  const stats = cfg.players.map((_, i) => {
+    const h = hits[i];
+    const darts = h.length * 3;
+    const total = h.reduce((s, k) => s + k, 0);
+    return { darts, hits: total, doubles: h.filter((k) => k > 0).length, rate: darts ? total / darts : 0 };
+  });
+  // Wer bis Bull durchkommt, nach Punkten; danach Ausgeschiedene: später raus = besser
+  const idx = cfg.players.map((_, i) => i);
+  const survivors = idx.filter(alive).sort((a, b) => score[b] - score[a]);
+  const fallen = idx.filter((i) => !alive(i)).sort((a, b) => outAt[b] - outAt[a] || score[b] - score[a]);
+  const standings = [...survivors, ...fallen];
+
+  return {
+    score, hits, outAt, round, active, done, last, stats, standings,
+    target: done ? null : BOBS_TARGETS[round],
+  };
+}
+
 /* ------------------------------------------------------------ allgemein */
 
 export function compute(game) {
   const { cfg, events } = game;
   if (cfg.type === 'x01') return computeX01(cfg, events);
   if (cfg.type === 'hunter') return computeHunter(cfg, events);
+  if (cfg.type === 'bobs27') return computeBobs27(cfg, events);
   return computeCricket(cfg, events);
 }
 

@@ -1,6 +1,6 @@
 # Dartboard
 
-Dart-Zähler fürs iPhone als Web-App (PWA): 301, 501, Cricket und Hunter.
+Dart-Zähler fürs iPhone als Web-App (PWA): 301, 501, Cricket, Hunter und Bob's 27.
 Läuft im Vollbild vom Home-Bildschirm und offline. Ohne Konto, die Daten bleiben auf dem Handy.
 
 ## Veröffentlichen mit GitHub Pages
@@ -19,7 +19,7 @@ Läuft im Vollbild vom Home-Bildschirm und offline. Ohne Konto, die Daten bleibe
 
 ## Updates
 
-Nach jeder Änderung in `sw.js` die Versionsnummer in `const VERSION = 'v1.9'` hochzählen (`v1.10`, `v1.11`, …).
+Nach jeder Änderung in `sw.js` die Versionsnummer in `const VERSION = 'v1.10'` hochzählen (`v1.11`, `v1.12`, …).
 Sonst bleibt auf den Handys die alte Version im Offline-Cache.
 Die Handys holen sich die neue Version beim Öffnen mit Internet und laden sich dann von selbst neu
 (mitten im Spiel erst beim nächsten Startbildschirm). Welche Version läuft, steht unten auf der Startseite.

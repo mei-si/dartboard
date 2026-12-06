@@ -1,4 +1,4 @@
-import { compute, isBust, rematchPlayers, CRICKET_ROWS, MAX_HUNTER_HITS } from './logic.js';
+import { compute, isBust, rematchPlayers, CRICKET_ROWS, MAX_HUNTER_HITS, BOBS_TARGETS, bobsValue } from './logic.js';
 import { checkoutFor, isPossibleVisit } from './checkout.js';
 
 /* =================================================================== Basis */
@@ -6,7 +6,7 @@ import { checkoutFor, isPossibleVisit } from './checkout.js';
 const app = document.getElementById('app');
 const LS = {
   names: 'dartboard.names', game: 'dartboard.game', setup: 'dartboard.setup',
-  seeded: 'dartboard.seeded', migrated: 'dartboard.migrated',
+  seeded: 'dartboard.seeded', migrated: 'dartboard.migrated', records: 'dartboard.records',
 };
 
 const store = {
@@ -32,6 +32,8 @@ const ICON = {
   heart: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.5-9.2C1 8.2 3.3 4.5 7 4.5c2 0 3.6 1.1 5 3 1.4-1.9 3-3 5-3 3.7 0 6 3.7 4.5 7.3C19.5 16.4 12 21 12 21z"/></svg>',
   trophy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v4M8 21h8M9 18h6"/></svg>',
   board: '<svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="21" stroke="currentColor" stroke-width="3"/><circle cx="24" cy="24" r="13" stroke="currentColor" stroke-width="3" opacity=".55"/><circle cx="24" cy="24" r="5" fill="currentColor"/></svg>',
+  // Doppelring hervorgehoben
+  double: '<svg viewBox="0 0 48 48" fill="none"><circle cx="24" cy="24" r="19.5" stroke="currentColor" stroke-width="5"/><circle cx="24" cy="24" r="12" stroke="currentColor" stroke-width="2.5" opacity=".4"/><circle cx="24" cy="24" r="4.5" fill="currentColor" opacity=".4"/></svg>',
 };
 
 // Cricket-Markierungen: 1 = /, 2 = X, 3 = ⊗
@@ -47,12 +49,14 @@ const GAMES = {
   501: { title: '501', sub: 'Double Out · 1–6 Spieler', min: 1, max: 6 },
   cricket: { title: 'Cricket', sub: '20 bis Bull · 2 Spieler', min: 2, max: 2 },
   hunter: { title: 'Hunter', sub: 'Jagd mit Leben · 2–6 Spieler', min: 2, max: 6 },
+  bobs27: { title: "Bob's 27", sub: 'Doppeltraining · 1–6 Spieler', min: 1, max: 6 },
 };
 const TILE_ICON = {
   301: ICON.board,
   501: ICON.board,
   cricket: MARK[3],
   hunter: ICON.heart,
+  bobs27: ICON.double,
 };
 const kindOf = (cfg) => (cfg.type === 'x01' ? String(cfg.start) : cfg.type);
 
@@ -166,6 +170,7 @@ function showGame() {
   if (st.done) { showResult(); return; }
   if (game.cfg.type === 'x01') renderX01();
   else if (game.cfg.type === 'hunter') renderHunter();
+  else if (game.cfg.type === 'bobs27') renderBobs27();
   else renderCricket();
 }
 
@@ -456,6 +461,7 @@ function startFromSetup() {
   store.set(LS.setup, last);
 
   if (setup.kind === 'cricket') startGame({ type: 'cricket', players: names });
+  else if (setup.kind === 'bobs27') startGame(bobsCfg(names));
   else if (setup.kind === 'hunter') showAssign(names, setup.lives);
   else startGame({ type: 'x01', start: +setup.kind, players: names, legsToWin: setup.legs });
 }
@@ -905,6 +911,154 @@ function renderCricket() {
   });
 }
 
+/* ================================================================ Bob's 27 */
+
+const bobsLabel = (t) => (t === 25 ? 'Bull' : `D${t}`);
+const signed = (v) => (v < 0 ? `−${-v}` : `+${v}`);
+const fmtScore = (v) => (v < 0 ? `−${-v}` : String(v));
+const hasOwn = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
+
+// Bestwerte gibt es nur für gespeicherte Namen (nicht für Gäste). Der Stand vor dem Spiel
+// steht in cfg.best, damit Rückgängig am Ende den Rekord wieder richtig setzt.
+function bobsCfg(players) {
+  const rec = store.get(LS.records, {}).bobs27 || {};
+  const known = new Set(savedNames().map((n) => n.toLowerCase()));
+  const best = {};
+  for (const n of players) if (known.has(n.toLowerCase())) best[n] = rec[n.toLowerCase()] ?? null;
+  return { type: 'bobs27', players, best };
+}
+
+function bobsRecord(cfg, st, i) {
+  const n = cfg.players[i];
+  if (!hasOwn(cfg.best, n)) return null;
+  const prev = cfg.best[n];
+  return { prev, first: prev == null, isNew: prev != null && st.score[i] > prev, best: prev == null ? st.score[i] : Math.max(prev, st.score[i]) };
+}
+
+function saveBobsRecords(cfg, st) {
+  const all = store.get(LS.records, {});
+  const rec = all.bobs27 || {};
+  cfg.players.forEach((n, i) => {
+    const r = bobsRecord(cfg, st, i);
+    if (r) rec[n.toLowerCase()] = r.best;
+  });
+  all.bobs27 = rec;
+  store.set(LS.records, all);
+}
+
+// 21 Doppel als Raster 7 × 3: grün = getroffen (Punkte = wie oft), rot = keiner, umrandet = aktuelles Ziel
+function bobsGridHtml(hits, current) {
+  return `<div class="bgrid">${BOBS_TARGETS.map((t, r) => {
+    const k = hits[r];
+    let cls = 'todo', inner = '';
+    if (k != null) {
+      cls = k ? 'hit' : 'miss';
+      inner = k
+        ? `<span class="bdots">${[0, 1, 2].map((d) => `<i class="${d < k ? 'on' : ''}"></i>`).join('')}</span>`
+        : `<span class="bminus num">${signed(-bobsValue(t))}</span>`;
+    } else if (r === current) cls = 'cur';
+    return `<div class="bcell ${cls}" data-r="${r}"><span class="blabel">${bobsLabel(t)}</span>${inner}</div>`;
+  }).join('')}</div>`;
+}
+
+let bobsLockUntil = 0;
+
+function renderBobs27() {
+  const { cfg } = game;
+  const st = compute(game);
+  const P = cfg.players;
+  const multi = P.length > 1;
+  const me = st.active;
+  const v = bobsValue(st.target);
+
+  const board = multi ? `<div class="board bboard">${P.map((name, i) => `<div class="mini ${i === me ? 'active' : ''} ${st.outAt[i] != null ? 'out' : ''}" data-p="${i}">
+      <span class="mini-name">${esc(name)}</span><span class="mini-rest num">${fmtScore(st.score[i])}</span>
+    </div>`).join('')}</div>` : '';
+
+  app.innerHTML = `<div class="screen bobs">
+    <div class="ghead">
+      <button class="icon-btn" data-act="menu" aria-label="Menü">${ICON.menu}</button>
+      <div class="turn">${multi ? `<b>${esc(P[me])}</b> wirft` : "Bob's 27"}</div>
+      <span class="bround num">${st.round + 1}/${BOBS_TARGETS.length}</span>
+    </div>
+    ${board}
+    <div class="bmain">
+      <div class="bscore num" id="bscore">${fmtScore(st.score[me])}</div>
+      <div class="btarget">Ziel <b>${bobsLabel(st.target)}</b> · ${v} pro Treffer</div>
+    </div>
+    ${bobsGridHtml(st.hits[me], st.round)}
+    <div class="bask">Wie viele Darts im Doppel?</div>
+    <div class="gfoot bfoot">
+      <button class="btn square" data-act="undo" aria-label="Rückgängig">${ICON.undo}</button>
+      ${[0, 1, 2, 3].map((k) => `<button class="btn bhit ${k ? '' : 'zero'}" data-h="${k}" aria-label="${k} Treffer">
+        <span class="bn num">${k}</span><span class="bd num">${signed(k ? k * v : -v)}</span>
+      </button>`).join('')}
+    </div>
+  </div>`;
+
+  app.querySelector('[data-act="menu"]').onclick = openMenu;
+  app.querySelector('[data-act="undo"]').onclick = bobsUndo;
+  app.querySelectorAll('.bhit').forEach((b) => b.addEventListener('click', () => bobsEnter(+b.dataset.h)));
+}
+
+function bobsEnter(k) {
+  if (Date.now() < bobsLockUntil) return;
+  const before = compute(game);
+  if (!pushEvent({ h: k })) return;
+  bobsLockUntil = Date.now() + TAP_LOCK_MS;
+  const st = compute(game);
+  const L = st.last;
+  const P = game.cfg.players;
+  const multi = P.length > 1;
+  if (st.done) bobsShowFinal(st); else renderBobs27();
+
+  // Rückmeldung: allein blitzt das Feld und die Punktzahl, sonst der Spieler in der Übersicht
+  const good = L.k > 0;
+  if (multi) {
+    flash(app.querySelector(`.bboard .mini[data-p="${L.p}"]`), good ? 'good' : 'bad');
+  } else {
+    flash(app.querySelector(`.bcell[data-r="${L.round}"]`), good ? 'good' : 'bad');
+    app.querySelector('#bscore')?.animate(
+      [{ color: good ? 'var(--green)' : 'var(--red)', transform: 'scale(1.06)' }, { color: 'var(--text)', transform: 'scale(1)' }],
+      { duration: 500 },
+    );
+  }
+
+  if (st.done) {
+    if (!multi) toast(L.out ? `Unter 0 · Spiel vorbei` : `Geschafft! ${st.score[0]} Punkte`, L.out ? 'bad' : 'good');
+    else toast(`${P[st.standings[0]]} gewinnt!`, 'good');
+    setTimeout(showResult, 1200);
+    return;
+  }
+  if (L.out) toast(`${P[L.p]} ist raus!`, 'bad');
+  else if (multi && st.round > before.round) toast(`Weiter mit ${bobsLabel(st.target)}`, 'accent');
+}
+
+// Spiel vorbei: es gibt kein Ziel mehr, also nur noch Punkte und Raster aktualisieren und sperren
+function bobsShowFinal(st) {
+  app.querySelectorAll('.bhit, [data-act="undo"]').forEach((b) => { b.disabled = true; });
+  const p = st.last.p;
+  const mini = app.querySelector(`.bboard .mini[data-p="${p}"]`);
+  if (mini) {
+    mini.querySelector('.mini-rest').textContent = fmtScore(st.score[p]);
+    mini.classList.toggle('out', st.last.out);
+    mini.classList.remove('active');
+  }
+  if (game.cfg.players.length === 1) {
+    app.querySelector('#bscore').textContent = fmtScore(st.score[0]);
+    app.querySelector('.bgrid').outerHTML = bobsGridHtml(st.hits[0], -1);
+  }
+}
+
+function bobsUndo() {
+  if (!game.events.length) { toast('Nichts zum Zurücknehmen'); return; }
+  popEvent();
+  const st = compute(game);
+  renderBobs27();
+  const P = game.cfg.players;
+  toast(P.length > 1 ? `Zurück zu ${P[st.active]} · ${bobsLabel(st.target)}` : `Zurück zu ${bobsLabel(st.target)}`);
+}
+
 /* ================================================================ Ergebnis */
 
 function showResult() {
@@ -916,6 +1070,8 @@ function showResult() {
   const kind = kindOf(cfg);
 
   let body = '';
+  let head = `<div class="winner">${ICON.trophy}<h1>${esc(winner)} gewinnt!</h1><p>${esc(GAMES[kind].title)}${cfg.type === 'x01' && cfg.legsToWin > 1 ? ` · First to ${cfg.legsToWin}` : ''}</p></div>`;
+  let againLabel = 'Revanche';
   if (cfg.type === 'x01') {
     // Rangliste und Statistik in einer Tabelle, damit auch 6 Spieler ohne Scrollen passen
     const sub = (i) => {
@@ -934,6 +1090,38 @@ function showResult() {
         </tr>`;
       }).join('')}
     </table>`;
+  } else if (cfg.type === 'bobs27') {
+    saveBobsRecords(cfg, st);
+    const reach = (i) => (st.outAt[i] == null ? 'Bull geschafft' : `Raus bei ${bobsLabel(BOBS_TARGETS[st.outAt[i]])}`);
+    const pct = (i) => `${Math.round(st.stats[i].rate * 100)} %`;
+    if (P.length === 1) {
+      const s = st.stats[0];
+      const rec = bobsRecord(cfg, st, 0);
+      head = `<div class="winner bwin">${ICON.double}<h1>${fmtScore(st.score[0])} Punkte</h1><p>Bob's 27 · ${reach(0)}</p></div>`;
+      const tiles = [
+        `<div class="bstat"><b class="num">${pct(0)}</b><span>Quote</span><small>${s.hits} von ${s.darts} Darts</small></div>`,
+        `<div class="bstat"><b class="num">${s.doubles}/${st.hits[0].length}</b><span>Doppel</span><small>getroffen</small></div>`,
+      ];
+      if (rec) {
+        tiles.push(rec.isNew
+          ? `<div class="bstat gold"><b class="num">${fmtScore(st.score[0])}</b><span>Neuer Rekord!</span><small>vorher ${fmtScore(rec.prev)}</small></div>`
+          : `<div class="bstat"><b class="num">${fmtScore(rec.best)}</b><span>Rekord</span><small>${rec.first ? 'erstes Spiel' : 'dein Bestwert'}</small></div>`);
+      }
+      body = `${bobsGridHtml(st.hits[0], -1)}<div class="bstats">${tiles.join('')}</div>`;
+      againLabel = 'Nochmal';
+    } else {
+      body = `<table class="stats num">
+        <tr><th></th><th>Spieler</th><th>Punkte</th><th>Quote</th></tr>
+        ${st.standings.map((i, k) => {
+          const rec = bobsRecord(cfg, st, i);
+          return `<tr class="${k === 0 ? 'first' : ''}">
+            <td><span class="place">${k + 1}</span></td>
+            <td class="who"><div class="rname">${esc(P[i])}</div><small>${reach(i)}${rec?.isNew ? ' · <em class="brec">Neuer Rekord!</em>' : ''}</small></td>
+            <td>${fmtScore(st.score[i])}</td><td>${pct(i)}</td>
+          </tr>`;
+        }).join('')}
+      </table>`;
+    }
   } else if (P.length > 1) {
     const meta = (i) => {
       if (cfg.type === 'cricket') return `${st.points[i]} Punkte`;
@@ -946,13 +1134,13 @@ function showResult() {
 
   app.innerHTML = `<div class="screen result">
     <div class="result-body">
-      <div class="winner">${ICON.trophy}<h1>${esc(winner)} gewinnt!</h1><p>${esc(GAMES[kind].title)}${cfg.type === 'x01' && cfg.legsToWin > 1 ? ` · First to ${cfg.legsToWin}` : ''}</p></div>
+      ${head}
       ${body}
     </div>
     <div class="result-foot">
       <div class="row">
         <button class="btn" data-act="new">Neues Spiel</button>
-        <button class="btn primary" data-act="again">Revanche</button>
+        <button class="btn primary" data-act="again">${againLabel}</button>
       </div>
       <button class="btn ghost" data-act="undo">Letzte Eingabe zurücknehmen</button>
     </div>
@@ -962,6 +1150,7 @@ function showResult() {
     // Wer schlechter war, beginnt: Reihenfolge = Rangliste von hinten
     const order = rematchPlayers(game);
     if (cfg.type === 'hunter') { clearGame(); showAssign(order, cfg.lives); return; }
+    if (cfg.type === 'bobs27') { startGame(bobsCfg(order)); return; }
     startGame({ ...cfg, players: order });
   };
   app.querySelector('[data-act="new"]').onclick = () => { clearGame(); showHome(); };
