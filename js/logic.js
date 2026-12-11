@@ -203,12 +203,13 @@ export function computeCricket(cfg, events) {
 // Ziele der Reihe nach: D1 bis D20, dann Bull (25 → Doppel-Bull = 50)
 export const BOBS_TARGETS = [...Array.from({ length: 20 }, (_, i) => i + 1), 25];
 export const BOBS_START = 27;
-export const bobsValue = (target) => target * 2;
+export const bobsValue = (target) => target * 2; // pro Treffer: Doppelwert
+export const bobsMiss = (target) => target; // kein Treffer: nur der Einzelwert (Bull 25)
 
 /**
  * Bob's 27: Start mit 27 Punkten, pro Runde 3 Darts aufs Doppel.
  * Eingabe je Runde: { h } = Treffer 0–3. Jeder Treffer bringt den Wert des Doppels,
- * kein Treffer kostet ihn. Unter 0 = raus (genau 0 geht weiter).
+ * kein Treffer kostet nur den Einzelwert (D7 daneben = −7). Unter 0 = raus (genau 0 geht weiter).
  * Mehrere Spieler werfen reihum aufs selbe Doppel; Ausgeschiedene werden übersprungen.
  */
 export function computeBobs27(cfg, events) {
@@ -231,8 +232,8 @@ export function computeBobs27(cfg, events) {
     if (done) break;
     const p = active;
     const k = Math.max(0, Math.min(3, ev.h | 0));
-    const value = bobsValue(BOBS_TARGETS[round]);
-    const delta = k > 0 ? k * value : -value;
+    const target = BOBS_TARGETS[round];
+    const delta = k > 0 ? k * bobsValue(target) : -bobsMiss(target);
     score[p] += delta;
     hits[p].push(k);
     const out = score[p] < 0;

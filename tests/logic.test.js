@@ -344,47 +344,63 @@ test("Bob's 27: perfektes Spiel ergibt 1437 Punkte", () => {
   assert.deepEqual(r.stats[0], { darts: 63, hits: 63, doubles: 21, rate: 1 });
 });
 
-test("Bob's 27: Treffer zählen den Doppelwert, kein Treffer kostet ihn", () => {
+test("Bob's 27: Treffer zählen den Doppelwert, kein Treffer kostet nur den Einzelwert", () => {
   let r = computeBobs27(bobs(['A']), rounds(0));
-  assert.equal(r.score[0], 25, 'D1 verfehlt: −2');
+  assert.equal(r.score[0], 26, 'D1 verfehlt: −1');
   assert.equal(r.target, 2);
   r = computeBobs27(bobs(['A']), rounds(0, 2, 1));
-  assert.equal(r.score[0], 25 + 8 + 6);
+  assert.equal(r.score[0], 27 - 1 + 8 + 6);
   assert.deepEqual(r.last, { p: 0, round: 2, k: 1, delta: 6, out: false });
   assert.deepEqual(r.hits[0], [0, 2, 1]);
-  // Bull zählt 50 pro Treffer
+  // D7 verfehlt: −7 (nicht −14)
+  r = computeBobs27(bobs(['A']), rounds(1, 1, 1, 1, 1, 1, 0));
+  assert.equal(r.last.delta, -7);
+  // Bull: Treffer 50, verfehlt −25
   r = computeBobs27(bobs(['A']), rounds(...Array(20).fill(1), 2));
   assert.equal(r.score[0], 27 + 420 + 100);
   assert.equal(r.done, true);
+  r = computeBobs27(bobs(['A']), rounds(...Array(20).fill(1), 0));
+  assert.equal(r.score[0], 27 + 420 - 25);
 });
 
-test("Bob's 27: unter 0 ist das Spiel vorbei", () => {
-  // 27 − 2 − 4 − 6 − 8 = 7, D5 verfehlt: −3
-  const r = computeBobs27(bobs(['A']), rounds(0, 0, 0, 0, 0));
-  assert.equal(r.score[0], -3);
-  assert.equal(r.outAt[0], 4);
+test("Bob's 27: unter 0 ist das Spiel vorbei, genau 0 geht weiter", () => {
+  // 27 − 1 − 2 − 3 − 4 − 5 − 6 = 6, D7 verfehlt: −1
+  const r = computeBobs27(bobs(['A']), rounds(0, 0, 0, 0, 0, 0, 0));
+  assert.equal(r.score[0], -1);
+  assert.equal(r.outAt[0], 6);
   assert.equal(r.last.out, true);
   assert.equal(r.done, true);
-  const r2 = computeBobs27(bobs(['A']), rounds(0, 0, 0, 0));
+  const r2 = computeBobs27(bobs(['A']), rounds(0, 0, 0, 0, 0, 0));
+  assert.equal(r2.score[0], 6);
   assert.equal(r2.done, false);
+  // 27 − 1 − 2 + 6 − 4 − 5 − 6 − 7 − 8 = 0
+  const zero = rounds(0, 0, 1, 0, 0, 0, 0, 0);
+  const r3 = computeBobs27(bobs(['A']), zero);
+  assert.equal(r3.score[0], 0);
+  assert.equal(r3.done, false);
+  assert.equal(r3.outAt[0], null);
+  assert.equal(computeBobs27(bobs(['A']), [...zero, ...rounds(1)]).score[0], 18);
 });
 
 test("Bob's 27: mehrere Spieler reihum, Ausgeschiedene werden übersprungen", () => {
   const cfg = bobs(['A', 'B', 'C']);
-  // D1–D4: A und C treffen je einmal, B nie (27 − 2 − 4 − 6 − 8 = 7); D5: A trifft
-  const ev = rounds(1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1);
+  // D1–D6: A und C treffen je einmal, B nie (27 − 21 = 6); D7: A trifft
+  const ev = [];
+  for (let i = 0; i < 6; i++) ev.push(...rounds(1, 0, 1));
+  ev.push(...rounds(1));
   let r = computeBobs27(cfg, ev);
-  assert.equal(r.round, 4);
+  assert.equal(r.round, 6);
   assert.equal(r.active, 1);
-  ev.push(...rounds(0)); // B verfehlt D5 → raus
+  assert.equal(r.score[1], 6);
+  ev.push(...rounds(0)); // B verfehlt D7 → −1, raus
   r = computeBobs27(cfg, ev);
-  assert.equal(r.outAt[1], 4);
+  assert.equal(r.outAt[1], 6);
   assert.equal(r.active, 2, 'C ist dran');
-  ev.push(...rounds(1)); // C D5
+  ev.push(...rounds(1)); // C D7
   r = computeBobs27(cfg, ev);
-  assert.equal(r.round, 5);
+  assert.equal(r.round, 7);
   assert.equal(r.active, 0);
-  ev.push(...rounds(1)); // A D6 → B wird übersprungen
+  ev.push(...rounds(1)); // A D8 → B wird übersprungen
   r = computeBobs27(cfg, ev);
   assert.equal(r.active, 2);
   assert.equal(r.done, false);
@@ -392,23 +408,22 @@ test("Bob's 27: mehrere Spieler reihum, Ausgeschiedene werden übersprungen", ()
 
 test("Bob's 27: Rangliste – durchgekommen nach Punkten, dann später raus = besser", () => {
   const cfg = bobs(['A', 'B', 'C']);
-  // D1–D3 alle verfehlen: je 27 − 2 − 4 − 6 = 15
-  const ev = rounds(0, 0, 0, 0, 0, 0, 0, 0, 0); // D1–D3
-  ev.push(...rounds(0, 0, 1)); // D4: A 7, B 7, C 23
-  ev.push(...rounds(0, 3, 0)); // D5: A raus, B 37, C 13
-  ev.push(...rounds(0, 3)); // D6: B 37 − 12 = 25, C 13 + 36 = 49
+  const ev = rounds(0, 0, 0, 0, 0, 0, 0, 0, 0); // D1–D3 alle verfehlt: je 21
+  ev.push(...rounds(0, 0, 1)); // D4: A 17, B 17, C 29
+  ev.push(...rounds(0, 3, 0)); // D5: A 12, B 47, C 24
+  ev.push(...rounds(0, 0, 3)); // D6: A 6, B 41, C 60
+  ev.push(...rounds(0, 1, 0)); // D7: A −1 → raus, B 55, C 53
   let r = computeBobs27(cfg, ev);
-  assert.equal(r.outAt[0], 4);
-  assert.deepEqual(r.score, [-3, 25, 49]);
-  // Rest bis Bull: B trifft immer einmal, C verfehlt D7 und fliegt bei D8 raus
-  ev.push(...rounds(1, 0)); // D7: B 39, C 35
-  ev.push(...rounds(1, 0)); // D8: B 55, C 19
-  ev.push(...rounds(1, 0)); // D9: B 73, C 1
-  ev.push(...rounds(1, 0)); // D10: B 93, C −19 → raus
-  for (let t = 11; t <= 21; t++) ev.push(...rounds(1)); // B allein bis Bull
+  assert.equal(r.outAt[0], 6);
+  assert.deepEqual(r.score, [-1, 55, 53]);
+  // B trifft ab D8 immer einmal, C verfehlt: 45, 36, 26, 15, 3, bei D13 −10 → raus
+  for (let t = 8; t <= 13; t++) ev.push(...rounds(1, 0));
+  r = computeBobs27(cfg, ev);
+  assert.equal(r.outAt[2], 12);
+  assert.equal(r.score[2], -10);
+  for (let t = 14; t <= 21; t++) ev.push(...rounds(1)); // B allein bis Bull
   r = computeBobs27(cfg, ev);
   assert.equal(r.done, true);
-  assert.equal(r.outAt[2], 9);
   assert.deepEqual(r.standings, [1, 2, 0]);
   assert.deepEqual(rematchPlayers({ cfg, events: ev }), ['A', 'C', 'B']);
 });

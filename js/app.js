@@ -1,4 +1,4 @@
-import { compute, isBust, rematchPlayers, CRICKET_ROWS, MAX_HUNTER_HITS, BOBS_TARGETS, bobsValue } from './logic.js';
+import { compute, isBust, rematchPlayers, CRICKET_ROWS, MAX_HUNTER_HITS, BOBS_TARGETS, bobsValue, bobsMiss } from './logic.js';
 import { checkoutFor, isPossibleVisit } from './checkout.js';
 
 /* =================================================================== Basis */
@@ -955,7 +955,7 @@ function bobsGridHtml(hits, current) {
       cls = k ? 'hit' : 'miss';
       inner = k
         ? `<span class="bdots">${[0, 1, 2].map((d) => `<i class="${d < k ? 'on' : ''}"></i>`).join('')}</span>`
-        : `<span class="bminus num">${signed(-bobsValue(t))}</span>`;
+        : `<span class="bminus num">${signed(-bobsMiss(t))}</span>`;
     } else if (r === current) cls = 'cur';
     return `<div class="bcell ${cls}" data-r="${r}"><span class="blabel">${bobsLabel(t)}</span>${inner}</div>`;
   }).join('')}</div>`;
@@ -991,7 +991,7 @@ function renderBobs27() {
     <div class="gfoot bfoot">
       <button class="btn square" data-act="undo" aria-label="Rückgängig">${ICON.undo}</button>
       ${[0, 1, 2, 3].map((k) => `<button class="btn bhit ${k ? '' : 'zero'}" data-h="${k}" aria-label="${k} Treffer">
-        <span class="bn num">${k}</span><span class="bd num">${signed(k ? k * v : -v)}</span>
+        <span class="bn num">${k}</span><span class="bd num">${signed(k ? k * v : -bobsMiss(st.target))}</span>
       </button>`).join('')}
     </div>
   </div>`;
